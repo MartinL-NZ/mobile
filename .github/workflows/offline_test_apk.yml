@@ -56,6 +56,8 @@ jobs:
             gperf autopoint '^libxcb.*-dev' libx11-xcb-dev libegl1-mesa-dev \
             libglu1-mesa-dev libxrender-dev libxi-dev libxkbcommon-dev libxkbcommon-x11-dev \
             autoconf automake libtool autoconf-archive bison flex gettext nasm libxrandr-dev \
+            libsm-dev libice-dev libx11-dev libxext-dev libxfixes-dev libxcursor-dev libxinerama-dev \
+            libxcomposite-dev libxdamage-dev libxtst-dev libgl1-mesa-dev linux-libc-dev \
             mono-complete libltdl-dev libwayland-dev libwayland-egl-backend-dev wayland-protocols
 
       - name: Install CMake and Ninja
