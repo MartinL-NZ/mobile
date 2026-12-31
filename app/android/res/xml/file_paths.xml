@@ -4,4 +4,5 @@
     <external-path
         name="app_files"
         path="Android/data/uk.co.lutraconsulting/" />
+    <external-files-path name="external_files" path="." />
 </paths>

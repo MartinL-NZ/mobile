@@ -380,6 +380,11 @@ target_include_directories(
 qt_policy(SET QTP0002 NEW)
 
 if (ANDROID)
+  if (MM_ANDROID_TEST_SUFFIX)
+    set(MM_ANDROID_APP_ID_SUFFIX ".${MM_ANDROID_TEST_SUFFIX}")
+    set(MM_ANDROID_LABEL_SUFFIX " ${MM_ANDROID_TEST_SUFFIX}")
+  endif ()
+
   if (EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/android/AndroidManifest.xml)
     file(REMOVE ${CMAKE_CURRENT_SOURCE_DIR}/android/AndroidManifest.xml)
   endif ()

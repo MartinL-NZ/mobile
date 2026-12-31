@@ -83,6 +83,7 @@ android {
     }
 
     defaultConfig {
+        applicationId 'uk.co.lutraconsulting@MM_ANDROID_APP_ID_SUFFIX@'
         resConfig "en"
         minSdkVersion qtMinSdkVersion
         targetSdkVersion qtTargetSdkVersion

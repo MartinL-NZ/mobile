@@ -150,6 +150,13 @@ set(WITH_TRIMBLE_PROVIDERS
       "Building with Trimble GNSS position provider via Trimble Mobile Manager (mobile only)"
 )
 
+set(MM_ANDROID_TEST_SUFFIX
+    ""
+    CACHE
+      STRING
+      "Suffix of the Android application id and name, lets a test build be installed next to the released app"
+)
+
 set(USE_KEYCHAIN
     FALSE
     CACHE

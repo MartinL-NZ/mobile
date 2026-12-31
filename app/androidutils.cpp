@@ -313,7 +313,8 @@ void AndroidUtils::callCamera( const QString &targetPath, const QString &code )
   const QJniObject activity = QJniObject::fromString( QStringLiteral( "uk.co.lutraconsulting.CameraActivity" ) );
   const QJniObject intent = QJniObject( "android/content/Intent", "(Ljava/lang/String;)V", activity.object<jstring>() );
 
-  const QJniObject packageName = QJniObject::fromString( QStringLiteral( "uk.co.lutraconsulting" ) );
+  // application id, can differ from the package of the classes in test builds
+  const QJniObject packageName = QJniObject( QNativeInterface::QAndroidApplication::context() ).callObjectMethod( "getPackageName", "()Ljava/lang/String;" );
   const QJniObject className = QJniObject::fromString( QStringLiteral( "uk.co.lutraconsulting.CameraActivity" ) );
 
   intent.callObjectMethod( "setClassName", "(Ljava/lang/String;Ljava/lang/String;)Landroid/content/Intent;", packageName.object<jstring>(), className.object<jstring>() );
