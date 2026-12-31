@@ -27,6 +27,8 @@ class QNetworkRequest;
  * - serves stored tiles even after they expired, when the device is offline or the user asked for saved maps only
  * - stops storing new tiles when the device is running out of space, stored tiles are kept
  *
+ * Expired tiles are used only for maps permitted by OfflineMapPolicy.
+ *
  * It does not download anything on its own, see OfflineMapDownloader for that.
  */
 class OfflineMapCache : public QObject

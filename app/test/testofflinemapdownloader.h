@@ -18,7 +18,12 @@ class TestOfflineMapDownloader : public QObject
 
   private slots:
     void testRasterTileUrl();
-    void testForbiddenUrl();
+    void initTestCase();
+    void cleanupTestCase();
+    void testPolicy_data();
+    void testPolicy();
+    void testApproval();
+    void testDownloadNeedsApproval();
     void testDownload_data();
     void testDownload();
     void testRateLimit();

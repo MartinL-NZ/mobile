@@ -81,6 +81,7 @@ set(MM_SRCS
     notificationmodel.cpp
     offlinemapcache.cpp
     offlinemapdownloader.cpp
+    offlinemappolicy.cpp
     photosketchingcontroller.cpp
     projectsmodel.cpp
     projectsproxymodel.cpp
@@ -180,6 +181,7 @@ set(MM_HDRS
     notificationmodel.h
     offlinemapcache.h
     offlinemapdownloader.h
+    offlinemappolicy.h
     photosketchingcontroller.h
     projectsmodel.h
     projectsproxymodel.h

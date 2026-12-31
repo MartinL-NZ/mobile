@@ -258,7 +258,7 @@ MMPage {
       MMSettingsComponents.MMSettingsSwitch {
         width: parent.width
         title: qsTr("Use saved maps only")
-        description: qsTr("Show background maps you have already viewed without loading new ones, useful when the signal is weak")
+        description: qsTr("Show background maps you have already viewed without loading new ones, useful when the signal is weak. Only for maps that can be saved for offline use")
         checked: __offlineMapCache.savedMapsOnly
 
         onClicked: __offlineMapCache.savedMapsOnly = !checked

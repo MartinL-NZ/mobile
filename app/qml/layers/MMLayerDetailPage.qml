@@ -122,6 +122,7 @@ Page {
             id: offlineUse
 
             property string unavailableReason: __offlineMapDownloader.unavailableReason( layerDetailData.mapLayer )
+            property bool needsApproval: __offlineMapDownloader.needsApproval( layerDetailData.mapLayer )
 
             width: parent.width
             spacing: __style.margin8
@@ -142,6 +143,28 @@ Page {
               color: __style.nightColor
             }
 
+            // providers we do not know, the user is responsible for having a permission
+            MMComponents.MMText {
+              width: parent.width
+              visible: offlineUse.needsApproval
+              text: qsTr( "Many map providers don't allow saving their maps. Check the terms of %1 before you turn this on." ).arg( __offlineMapDownloader.providerHost( layerDetailData.mapLayer ) )
+              wrapMode: Text.WordWrap
+              font: __style.p5
+              color: __style.nightColor
+            }
+
+            MMComponents.MMCheckBox {
+              id: approvalCheckbox
+
+              width: parent.width
+              visible: offlineUse.needsApproval
+              enabled: !__offlineMapDownloader.running
+              text: qsTr( "I have approval from the map provider to save this map on my device for offline use" )
+              checked: __offlineMapDownloader.isApproved( layerDetailData.mapLayer )
+
+              onToggled: __offlineMapDownloader.setApproved( layerDetailData.mapLayer, checked )
+            }
+
             MMComponents.MMProgressBar {
               width: parent.width
               visible: __offlineMapDownloader.running
@@ -159,6 +182,7 @@ Page {
             MMComponents.MMButton {
               width: parent.width
               visible: offlineUse.unavailableReason === "" || __offlineMapDownloader.running
+              enabled: __offlineMapDownloader.running || !offlineUse.needsApproval || approvalCheckbox.checked
               type: MMComponents.MMButton.Types.Secondary
               text: __offlineMapDownloader.running ? qsTr( "Cancel download" ) : qsTr( "Download this area" )
 
