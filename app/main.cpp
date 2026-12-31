@@ -610,15 +610,30 @@ int main( int argc, char *argv[] )
     notificationModel.addError( message );
   } );
 
-  // draw background maps again when the connection is back or lost
-  QObject::connect( &offlineMapCache, &OfflineMapCache::storedDataOnlyChanged, &lambdaContext, [&activeProject]
+  // draw background maps again when the connection is back or lost, and load those that could not be loaded without it
+  QObject::connect( &offlineMapCache, &OfflineMapCache::storedDataOnlyChanged, &lambdaContext, [&activeProject]( bool storedDataOnly )
   {
+    bool layersFixed = false;
     const QMap<QString, QgsMapLayer *> layers = activeProject.qgsProject()->mapLayers();
     for ( QgsMapLayer *layer : layers )
     {
-      if ( layer->type() == Qgis::LayerType::Raster || layer->type() == Qgis::LayerType::VectorTile )
-        layer->triggerRepaint();
+      if ( layer->type() != Qgis::LayerType::Raster && layer->type() != Qgis::LayerType::VectorTile )
+        continue;
+
+      const bool isOnline = layer->providerType() == QLatin1String( "wms" ) || layer->type() == Qgis::LayerType::VectorTile;
+      if ( !layer->isValid() && isOnline && !storedDataOnly )
+      {
+        QgsDataProvider::ProviderOptions options;
+        options.transformContext = activeProject.qgsProject()->transformContext();
+        layer->setDataSource( layer->source(), layer->name(), layer->providerType(), options );
+        layersFixed = layersFixed || layer->isValid();
+      }
+
+      layer->triggerRepaint();
     }
+
+    if ( layersFixed )
+      activeProject.updateMapSettingsLayers();
   } );
 
   // the automatic sync request on cold start will fail on MerginApiStatus not being initialized yet, so we call it again

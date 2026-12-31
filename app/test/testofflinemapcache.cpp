@@ -116,3 +116,16 @@ void TestOfflineMapCache::testRequestsWithoutCache()
   OfflineMapCache::useStoredDataOnly( &request, &cache );
   QCOMPARE( request.attribute( QNetworkRequest::CacheLoadControlAttribute ).toInt(), static_cast<int>( QNetworkRequest::AlwaysNetwork ) );
 }
+
+void TestOfflineMapCache::testMissingCapabilities()
+{
+  QTemporaryDir dir;
+  QNetworkDiskCache cache;
+  cache.setCacheDirectory( dir.path() );
+
+  // nothing is stored, layer could not be loaded without asking the server
+  QNetworkRequest request( QUrl( QStringLiteral( "http://127.0.0.1:1/WMTSCapabilities.xml?api=KEY" ) ) );
+  request.setAttribute( QNetworkRequest::CacheLoadControlAttribute, QNetworkRequest::PreferCache );
+  OfflineMapCache::useStoredDataOnly( &request, &cache );
+  QCOMPARE( request.attribute( QNetworkRequest::CacheLoadControlAttribute ).toInt(), static_cast<int>( QNetworkRequest::PreferCache ) );
+}

@@ -10,14 +10,16 @@
 #ifndef OFFLINEMAPCACHE_H
 #define OFFLINEMAPCACHE_H
 
+#include <QNetworkRequest>
 #include <QObject>
+#include <QSet>
 #include <QString>
 #include <QTimer>
+#include <QUrl>
 
 #include <atomic>
 
 class QAbstractNetworkCache;
-class QNetworkRequest;
 
 /**
  * Keeps online background maps usable without a connection.
@@ -25,6 +27,8 @@ class QNetworkRequest;
  * QGIS already stores downloaded map tiles in its network disk cache. This class
  * - moves that cache out of the system cache folder, so that the OS does not delete it, and makes it bigger
  * - serves stored tiles even after they expired, when the device is offline or the user asked for saved maps only
+ * - stores description (capabilities) of WMS and WMTS services even if the server does not want it to be cached,
+ *   layers can not be loaded without it
  * - stops storing new tiles when the device is running out of space, stored tiles are kept
  *
  * Expired tiles are used only for maps permitted by OfflineMapPolicy.
@@ -46,6 +50,7 @@ class OfflineMapCache : public QObject
 
   public:
     explicit OfflineMapCache( QObject *parent = nullptr );
+    ~OfflineMapCache() override;
 
     /**
      * Sets location and size of the QGIS network cache.
@@ -62,7 +67,8 @@ class OfflineMapCache : public QObject
     /**
      * Switches \a request to use only the data stored in \a cache, regardless of its expiration.
      * Does nothing for requests that did not opt in to use the cache and for responses that
-     * the server forbids to use without checking with it first.
+     * the server forbids to use without checking with it first. Service capabilities that are not stored are still
+     * requested from the server, otherwise the layer could not be loaded at all.
      */
     static void useStoredDataOnly( QNetworkRequest *request, QAbstractNetworkCache *cache );
 
@@ -109,13 +115,18 @@ class OfflineMapCache : public QObject
     void updateSpace();
     void setSize( qint64 size );
 
+    //! Stores capabilities asked for by \a request, if QGIS did not do it
+    void storeCapabilities( const QNetworkRequest &request );
+
     // read from the network threads
     static std::atomic<bool> sStoredDataOnly;
     static std::atomic<bool> sLowSpace;
+    static std::atomic<OfflineMapCache *> sInstance;
 
     bool mSavedMapsOnly = false;
     qint64 mSize = -1;
     QTimer mStateTimer;
+    QSet<QUrl> mPendingCapabilities;
 };
 
 #endif // OFFLINEMAPCACHE_H

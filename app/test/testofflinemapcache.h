@@ -21,6 +21,7 @@ class TestOfflineMapCache : public QObject
     void testUseStoredDataOnly_data();
     void testUseStoredDataOnly();
     void testRequestsWithoutCache();
+    void testMissingCapabilities();
 };
 
 #endif // TESTOFFLINEMAPCACHE_H
