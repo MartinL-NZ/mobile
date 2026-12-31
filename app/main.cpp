@@ -73,6 +73,7 @@
 #include "mmstyle.h"
 #include "notificationmodel.h"
 #include "offlinemapcache.h"
+#include "offlinemapdownloader.h"
 
 #include "rememberattributescontroller.h"
 #include "attributecontroller.h"
@@ -594,6 +595,20 @@ int main( int argc, char *argv[] )
     pk->refreshPositionTransformer( project->transformContext() );
   } );
 
+  OfflineMapDownloader offlineMapDownloader;
+  QObject::connect( &offlineMapDownloader, &OfflineMapDownloader::finished, &lambdaContext, [&notificationModel, &offlineMapCache]( int failedCount )
+  {
+    if ( failedCount == 0 )
+      notificationModel.addSuccess( QObject::tr( "Map area saved for offline use" ) );
+    else
+      notificationModel.addInfo( QObject::tr( "Map area saved, but %n tile(s) could not be downloaded. Download it again to add them", nullptr, failedCount ) );
+    offlineMapCache.updateSize();
+  } );
+  QObject::connect( &offlineMapDownloader, &OfflineMapDownloader::failed, &lambdaContext, [&notificationModel]( const QString & message )
+  {
+    notificationModel.addError( message );
+  } );
+
   // draw background maps again when the connection is back or lost
   QObject::connect( &offlineMapCache, &OfflineMapCache::storedDataOnlyChanged, &lambdaContext, [&activeProject]
   {
@@ -869,6 +884,7 @@ int main( int argc, char *argv[] )
 
   engine.rootContext()->setContextProperty( "__version", version );
   engine.rootContext()->setContextProperty( "__offlineMapCache", &offlineMapCache );
+  engine.rootContext()->setContextProperty( "__offlineMapDownloader", &offlineMapDownloader );
 
 
   // Set simulated position for desktop builds

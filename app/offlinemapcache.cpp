@@ -73,6 +73,16 @@ qint64 OfflineMapCache::maximumSize( qint64 availableBytes )
   return qBound( MIN_CACHE_SIZE, availableBytes / 4, MAX_CACHE_SIZE );
 }
 
+bool OfflineMapCache::isStoredDataOnly()
+{
+  return sStoredDataOnly;
+}
+
+qint64 OfflineMapCache::sizeLimit()
+{
+  return QgsSettingsRegistryCore::settingsNetworkCacheSize->value();
+}
+
 void OfflineMapCache::startMonitoring()
 {
   if ( QNetworkInformation::loadBackendByFeatures( QNetworkInformation::Feature::Reachability ) )

@@ -20,6 +20,7 @@ set(MM_TESTS
     testModels
     testCoreUtils
     testOfflineMapCache
+    testOfflineMapDownloader
     testImageUtils
     testMapTools
     testLayerTree

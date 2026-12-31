@@ -117,6 +117,54 @@ Page {
 
           MMComponents.MMListSpacer { height: __style.spacing20 }
 
+          // offline use
+          Column {
+            id: offlineUse
+
+            property bool isForbidden: __offlineMapDownloader.isDownloadForbidden( layerDetailData.mapLayer )
+
+            width: parent.width
+            spacing: __style.margin8
+
+            visible: __offlineMapDownloader.isTileLayer( layerDetailData.mapLayer )
+
+            MMComponents.MMText {
+              text: qsTr( "Offline use" )
+              font: __style.p6
+            }
+
+            MMComponents.MMText {
+              width: parent.width
+              visible: offlineUse.isForbidden
+              text: qsTr( "The provider of this map does not allow downloading it for offline use." )
+              wrapMode: Text.WordWrap
+              font: __style.p5
+              color: __style.nightColor
+            }
+
+            MMComponents.MMProgressBar {
+              width: parent.width
+              visible: __offlineMapDownloader.running
+              position: __offlineMapDownloader.progress
+            }
+
+            MMComponents.MMButton {
+              width: parent.width
+              visible: !offlineUse.isForbidden || __offlineMapDownloader.running
+              type: MMComponents.MMButton.Types.Secondary
+              text: __offlineMapDownloader.running ? qsTr( "Cancel download" ) : qsTr( "Download this area" )
+
+              onClicked: {
+                if ( __offlineMapDownloader.running )
+                  __offlineMapDownloader.cancel()
+                else
+                  downloadAreaDrawer.open()
+              }
+            }
+
+            MMComponents.MMListSpacer { height: __style.spacing20 }
+          }
+
           // legend
           Column {
             id: legendWrapper
@@ -323,6 +371,12 @@ Page {
     {
       content.addItem( layerDetailPageComponent.createObject( content ) )
     }
+  }
+
+  MMDownloadAreaDrawer {
+    id: downloadAreaDrawer
+
+    mapLayer: layerDetailData.mapLayer
   }
 
   QtObject {

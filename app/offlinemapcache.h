@@ -60,6 +60,12 @@ class OfflineMapCache : public QObject
      */
     static void useStoredDataOnly( QNetworkRequest *request, QAbstractNetworkCache *cache );
 
+    //! Returns whether only stored maps are used at the moment, either offline or because the user wants it
+    static bool isStoredDataOnly();
+
+    //! Returns the current limit for the stored maps in bytes
+    static qint64 sizeLimit();
+
     //! Returns limit for the cache in bytes, based on the available space
     static qint64 maximumSize( qint64 availableBytes );
 

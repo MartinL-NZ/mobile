@@ -80,6 +80,7 @@ set(MM_SRCS
     multieditmanager.cpp
     notificationmodel.cpp
     offlinemapcache.cpp
+    offlinemapdownloader.cpp
     photosketchingcontroller.cpp
     projectsmodel.cpp
     projectsproxymodel.cpp
@@ -178,6 +179,7 @@ set(MM_HDRS
     multieditmanager.h
     notificationmodel.h
     offlinemapcache.h
+    offlinemapdownloader.h
     photosketchingcontroller.h
     projectsmodel.h
     projectsproxymodel.h
@@ -239,6 +241,7 @@ if (ENABLE_TESTS)
       test/testattributepreviewcontroller.cpp
       test/testcoreutils.cpp
       test/testofflinemapcache.cpp
+      test/testofflinemapdownloader.cpp
       test/testformeditors.cpp
       test/testidentifykit.cpp
       test/testimageutils.cpp
@@ -269,6 +272,7 @@ if (ENABLE_TESTS)
       test/testattributepreviewcontroller.h
       test/testcoreutils.h
       test/testofflinemapcache.h
+      test/testofflinemapdownloader.h
       test/testformeditors.h
       test/testidentifykit.h
       test/testimageutils.h
