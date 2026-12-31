@@ -19,6 +19,7 @@ set(MM_TESTS
     testFormEditors
     testModels
     testCoreUtils
+    testOfflineMapCache
     testImageUtils
     testMapTools
     testLayerTree
