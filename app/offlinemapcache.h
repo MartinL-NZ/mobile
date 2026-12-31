@@ -25,6 +25,7 @@ class QNetworkRequest;
  * QGIS already stores downloaded map tiles in its network disk cache. This class
  * - moves that cache out of the system cache folder, so that the OS does not delete it, and makes it bigger
  * - serves stored tiles even after they expired, when the device is offline or the user asked for saved maps only
+ * - stops storing new tiles when the device is running out of space, stored tiles are kept
  *
  * It does not download anything on its own, only the areas the user has already looked at are available.
  */
@@ -37,6 +38,9 @@ class OfflineMapCache : public QObject
 
     //! Size of the stored maps in bytes, -1 when not known yet. Call updateSize() to refresh it
     Q_PROPERTY( qint64 size READ size NOTIFY sizeChanged )
+
+    //! Whether the device has so little space left that new maps are not stored
+    Q_PROPERTY( bool lowSpace READ lowSpace NOTIFY lowSpaceChanged )
 
   public:
     explicit OfflineMapCache( QObject *parent = nullptr );
@@ -64,15 +68,22 @@ class OfflineMapCache : public QObject
     static bool isStoredDataOnly();
 
     //! Returns the current limit for the stored maps in bytes
-    static qint64 sizeLimit();
+    Q_INVOKABLE static qint64 sizeLimit();
 
-    //! Returns limit for the cache in bytes, based on the available space
-    static qint64 maximumSize( qint64 availableBytes );
+    //! Returns how much can be still stored in bytes, without the space reserved for projects, photos and the system
+    static qint64 availableSpace();
+
+    /**
+     * Returns limit for the stored maps in bytes, based on free space of the device and size of the already stored maps.
+     * It is never less than what is stored, so that maps are not deleted just because the device was filled by something else.
+     */
+    static qint64 maximumSize( qint64 freeBytes, qint64 storedBytes );
 
     bool savedMapsOnly() const;
     void setSavedMapsOnly( bool savedMapsOnly );
 
     qint64 size() const;
+    bool lowSpace() const;
 
     //! Calculates the size in background
     Q_INVOKABLE void updateSize();
@@ -83,6 +94,7 @@ class OfflineMapCache : public QObject
   signals:
     void savedMapsOnlyChanged( bool savedMapsOnly );
     void sizeChanged();
+    void lowSpaceChanged();
 
     //! Emitted when the maps start or stop being served only from the storage
     void storedDataOnlyChanged( bool storedDataOnly );
@@ -92,13 +104,16 @@ class OfflineMapCache : public QObject
     static qint64 directorySize( const QString &path );
 
     void updateState();
+    void updateSpace();
     void setSize( qint64 size );
 
-    static std::atomic<bool> sStoredDataOnly; // read from the network threads
+    // read from the network threads
+    static std::atomic<bool> sStoredDataOnly;
+    static std::atomic<bool> sLowSpace;
 
     bool mSavedMapsOnly = false;
     qint64 mSize = -1;
-    QTimer mConnectionTimer;
+    QTimer mStateTimer;
 };
 
 #endif // OFFLINEMAPCACHE_H

@@ -24,9 +24,17 @@ static const QUrl TILE_URL( QStringLiteral( "http://127.0.0.1:1/14/1/2.pbf" ) );
 void TestOfflineMapCache::testMaximumSize()
 {
   const qint64 mb = 1024 * 1024;
-  QCOMPARE( OfflineMapCache::maximumSize( 0 ), 50 * mb );
-  QCOMPARE( OfflineMapCache::maximumSize( 4000 * mb ), 1000 * mb );
-  QCOMPARE( OfflineMapCache::maximumSize( 100000 * mb ), 2048 * mb );
+  QCOMPARE( OfflineMapCache::maximumSize( 0, 0 ), mb );
+  QCOMPARE( OfflineMapCache::maximumSize( 4000 * mb, 0 ), 1000 * mb );
+  QCOMPARE( OfflineMapCache::maximumSize( 3000 * mb, 1000 * mb ), 1000 * mb );
+  QCOMPARE( OfflineMapCache::maximumSize( 100000 * mb, 0 ), 2048 * mb );
+
+  // some space is always left for other data
+  QCOMPARE( OfflineMapCache::maximumSize( 600 * mb, 0 ), 100 * mb );
+  QCOMPARE( OfflineMapCache::maximumSize( 300 * mb, 0 ), mb );
+
+  // stored maps are not deleted when there is no space left
+  QCOMPARE( OfflineMapCache::maximumSize( 50 * mb, 800 * mb ), 800 * mb );
 }
 
 void TestOfflineMapCache::testUseStoredDataOnly_data()

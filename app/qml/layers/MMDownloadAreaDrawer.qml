@@ -21,7 +21,7 @@ MMDrawerDialog {
   description: qsTr( "The area you see on the map will be saved for offline use. Only download maps if the terms of their provider allow it." )
 
   primaryButton.text: qsTr( "Download" )
-  primaryButton.enabled: internal.isAllowed
+  primaryButton.enabled: internal.problem === ""
   secondaryButton.text: qsTr( "Cancel" )
 
   onAboutToShow: {
@@ -29,6 +29,7 @@ MMDrawerDialog {
     internal.maxZoom = __offlineMapDownloader.maximumZoom( root.mapLayer )
     internal.zoom = __offlineMapDownloader.suggestedZoom( root.mapLayer, __activeProject.mapSettings )
     internal.update()
+    __offlineMapCache.updateSize()
   }
 
   onPrimaryButtonClicked: {
@@ -75,13 +76,23 @@ MMDrawerDialog {
       horizontalAlignment: Text.AlignHCenter
       wrapMode: Text.WordWrap
       font: __style.p5
-      color: internal.isAllowed ? __style.nightColor : __style.grapeColor
-      text: internal.isAllowed
+      color: internal.problem === "" ? __style.nightColor : __style.grapeColor
+      text: internal.problem === ""
             ? qsTr( "%1 map tiles, roughly %2 and at least %3 min" )
               .arg( internal.tileCount )
-              .arg( __inputUtils.bytesToHumanSize( __offlineMapDownloader.estimatedSize( internal.tileCount ) ) )
+              .arg( __inputUtils.bytesToHumanSize( internal.size ) )
               .arg( __offlineMapDownloader.estimatedMinutes( internal.tileCount ) )
-            : qsTr( "The area is too large, zoom in or choose less detail" )
+            : internal.problem
+    }
+
+    MMText {
+      width: parent.width
+      horizontalAlignment: Text.AlignHCenter
+      wrapMode: Text.WordWrap
+      font: __style.p5
+      color: __style.grapeColor
+      visible: internal.problem === "" && __offlineMapCache.size + internal.size > __offlineMapCache.sizeLimit()
+      text: qsTr( "The space for saved maps is almost full. The oldest saved maps may be deleted, including areas you downloaded." )
     }
   }
 
@@ -92,7 +103,8 @@ MMDrawerDialog {
     property int maxZoom: 0
     property int zoom: 0
     property real tileCount: 0
-    property bool isAllowed: false
+    property real size: 0
+    property string problem: ""
 
     function changeZoom( step ) {
       zoom += step
@@ -101,7 +113,8 @@ MMDrawerDialog {
 
     function update() {
       tileCount = __offlineMapDownloader.tileCount( root.mapLayer, __activeProject.mapSettings, zoom )
-      isAllowed = __offlineMapDownloader.isAllowedCount( tileCount )
+      size = __offlineMapDownloader.estimatedSize( root.mapLayer, tileCount )
+      problem = __offlineMapDownloader.downloadProblem( root.mapLayer, tileCount )
     }
   }
 }

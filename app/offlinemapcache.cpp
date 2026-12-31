@@ -32,18 +32,20 @@
 #include "coreutils.h"
 
 static const QString SETTINGS_KEY = QStringLiteral( "inputApp/savedMapsOnly" );
-static constexpr qint64 MIN_CACHE_SIZE = 50LL * 1024 * 1024;
+static constexpr qint64 MIN_CACHE_SIZE = 1024 * 1024; // zero would mean the default size
 static constexpr qint64 MAX_CACHE_SIZE = 2LL * 1024 * 1024 * 1024;
-static constexpr int CONNECTION_CHECK_INTERVAL_MS = 5000;
+static constexpr qint64 RESERVED_SPACE = 500LL * 1024 * 1024; // always left for projects, photos and the system
+static constexpr int STATE_CHECK_INTERVAL_MS = 5000;
 
 std::atomic<bool> OfflineMapCache::sStoredDataOnly { false };
+std::atomic<bool> OfflineMapCache::sLowSpace { false };
 
 OfflineMapCache::OfflineMapCache( QObject *parent )
   : QObject( parent )
 {
   mSavedMapsOnly = QSettings().value( SETTINGS_KEY, false ).toBool();
-  mConnectionTimer.setInterval( CONNECTION_CHECK_INTERVAL_MS );
-  connect( &mConnectionTimer, &QTimer::timeout, this, &OfflineMapCache::updateState );
+  mStateTimer.setInterval( STATE_CHECK_INTERVAL_MS );
+  connect( &mStateTimer, &QTimer::timeout, this, &OfflineMapCache::updateState );
 }
 
 void OfflineMapCache::configureStorage( const QString &cacheDir )
@@ -57,9 +59,7 @@ void OfflineMapCache::configureStorage( const QString &cacheDir )
     return;
   }
 
-  // what is already stored counts as available, otherwise the limit would shrink as the cache grows
-  const qint64 available = QStorageInfo( cacheDir ).bytesAvailable() + directorySize( cacheDir );
-  const qint64 maxSize = maximumSize( available );
+  const qint64 maxSize = maximumSize( QStorageInfo( cacheDir ).bytesAvailable(), directorySize( cacheDir ) );
 
   // each thread has its own network manager and reads these settings when it is created
   QgsSettingsRegistryCore::settingsNetworkCacheDirectory->setValue( cacheDir );
@@ -68,9 +68,22 @@ void OfflineMapCache::configureStorage( const QString &cacheDir )
   CoreUtils::log( QStringLiteral( "Offline maps" ), QStringLiteral( "Storing maps to %1, limit %2" ).arg( cacheDir, CoreUtils::bytesToHumanSize( static_cast<double>( maxSize ) ) ) );
 }
 
-qint64 OfflineMapCache::maximumSize( qint64 availableBytes )
+qint64 OfflineMapCache::maximumSize( qint64 freeBytes, qint64 storedBytes )
 {
-  return qBound( MIN_CACHE_SIZE, availableBytes / 4, MAX_CACHE_SIZE );
+  // what is already stored counts as free, otherwise the limit would shrink as the cache grows
+  const qint64 share = ( freeBytes + storedBytes ) / 4;
+  const qint64 withoutReserve = storedBytes + qMax( 0LL, freeBytes - RESERVED_SPACE );
+  return qBound( MIN_CACHE_SIZE, qMax( storedBytes, qMin( share, withoutReserve ) ), MAX_CACHE_SIZE );
+}
+
+qint64 OfflineMapCache::availableSpace()
+{
+  const QString cacheDir = QgsSettingsRegistryCore::settingsNetworkCacheDirectory->value();
+  const QStorageInfo storage( cacheDir.isEmpty() ? QDir::homePath() : cacheDir );
+  if ( !storage.isValid() )
+    return MAX_CACHE_SIZE; // not known, do not block anything
+
+  return qMax( 0LL, storage.bytesAvailable() - RESERVED_SPACE );
 }
 
 bool OfflineMapCache::isStoredDataOnly()
@@ -90,23 +103,19 @@ void OfflineMapCache::startMonitoring()
     connect( QNetworkInformation::instance(), &QNetworkInformation::reachabilityChanged, this, &OfflineMapCache::updateState );
   }
 
-#ifdef ANDROID
-  // the reachability signal is not reliable on Android, see isDeviceOffline()
-  mConnectionTimer.start();
-#endif
+  // the reachability signal is not reliable on Android, see isDeviceOffline(), and there is no signal for free space
+  mStateTimer.start();
 
   connect( qGuiApp, &QGuiApplication::applicationStateChanged, this, [this]( Qt::ApplicationState state )
   {
     if ( state == Qt::ApplicationActive )
     {
       updateState();
-#ifdef ANDROID
-      mConnectionTimer.start();
-#endif
+      mStateTimer.start();
     }
     else if ( state == Qt::ApplicationSuspended )
     {
-      mConnectionTimer.stop();
+      mStateTimer.stop();
     }
   } );
 
@@ -131,8 +140,20 @@ bool OfflineMapCache::isDeviceOffline()
 #endif
 }
 
+void OfflineMapCache::updateSpace()
+{
+  const bool lowSpace = availableSpace() == 0;
+  if ( sLowSpace.exchange( lowSpace ) == lowSpace )
+    return;
+
+  CoreUtils::log( QStringLiteral( "Offline maps" ), lowSpace ? QStringLiteral( "Low space, new maps are not stored" ) : QStringLiteral( "Enough space to store maps" ) );
+  emit lowSpaceChanged();
+}
+
 void OfflineMapCache::updateState()
 {
+  updateSpace();
+
   const bool storedDataOnly = mSavedMapsOnly || isDeviceOffline();
   if ( sStoredDataOnly.exchange( storedDataOnly ) == storedDataOnly )
     return;
@@ -143,6 +164,9 @@ void OfflineMapCache::updateState()
 
 void OfflineMapCache::preprocessRequest( QNetworkRequest *request )
 {
+  if ( sLowSpace )
+    request->setAttribute( QNetworkRequest::CacheSaveControlAttribute, false );
+
   if ( sStoredDataOnly )
     useStoredDataOnly( request, QgsNetworkAccessManager::instance()->cache() );
 }
@@ -183,6 +207,11 @@ void OfflineMapCache::setSavedMapsOnly( bool savedMapsOnly )
   emit savedMapsOnlyChanged( mSavedMapsOnly );
 
   updateState();
+}
+
+bool OfflineMapCache::lowSpace() const
+{
+  return sLowSpace;
 }
 
 qint64 OfflineMapCache::size() const

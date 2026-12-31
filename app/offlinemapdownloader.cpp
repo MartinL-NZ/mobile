@@ -45,7 +45,9 @@ static constexpr int MAX_RATE_LIMITED = 30;
 static constexpr int REQUEST_INTERVAL_MS = 67; // 900 tiles per minute, e.g. LINZ allows 1000
 static constexpr int STORED_TILES_IN_BATCH = 100;
 static constexpr int WMTS_TILES_IN_BLOCK = 8;
-static constexpr double AVERAGE_TILE_SIZE = 30 * 1024;
+static constexpr double AVERAGE_TILE_SIZE = 30 * 1024; // used until we know better
+static constexpr int MIN_MEASURED_TILES = 20;
+static constexpr double MIN_FREE_SPACE = 5 * 1024 * 1024; // on top of the reserve, for requests in progress
 static constexpr int DEFAULT_RASTER_MAX_ZOOM = 18; // the same as in QGIS
 
 // QgsWmsProvider marks its tile requests with this attribute, see TileAttribute in qgswmscapabilities.h
@@ -113,6 +115,14 @@ bool OfflineMapDownloader::running() const
 double OfflineMapDownloader::progress() const
 {
   return mTotal > 0 ? static_cast<double>( mDone ) / mTotal : 0;
+}
+
+double OfflineMapDownloader::expectedSize() const
+{
+  if ( mReceivedTiles < MIN_MEASURED_TILES )
+    return 0;
+
+  return mReceivedBytes + mReceivedBytes / mReceivedTiles * ( mTotal - mDone );
 }
 
 OfflineMapDownloader::TileSource OfflineMapDownloader::tileSource( QgsMapLayer *layer )
@@ -288,15 +298,28 @@ int OfflineMapDownloader::suggestedZoom( QgsMapLayer *layer, InputMapSettings *m
   return zoom;
 }
 
-bool OfflineMapDownloader::isAllowedCount( double tileCount )
+QString OfflineMapDownloader::downloadProblem( QgsMapLayer *layer, double tileCount ) const
 {
+  if ( tileCount <= 0 )
+    return tr( "There is nothing to download in this area" );
+
+  if ( tileCount > MAX_TILES )
+    return tr( "The area is too large, zoom in or choose less detail" );
+
+  const double size = estimatedSize( layer, tileCount );
+  if ( size + MIN_FREE_SPACE > static_cast<double>( OfflineMapCache::availableSpace() ) )
+    return tr( "There is not enough free space on your device. Free up some space, zoom in or choose less detail" );
+
   // a new download must not push out most of the maps stored before
-  return tileCount > 0 && tileCount <= MAX_TILES && estimatedSize( tileCount ) <= OfflineMapCache::sizeLimit() / 2.0;
+  if ( size > OfflineMapCache::sizeLimit() / 2.0 )
+    return tr( "The area is too large, zoom in or choose less detail" );
+
+  return QString();
 }
 
-double OfflineMapDownloader::estimatedSize( double tileCount )
+double OfflineMapDownloader::estimatedSize( QgsMapLayer *layer, double tileCount ) const
 {
-  return tileCount * AVERAGE_TILE_SIZE;
+  return tileCount * ( layer ? mTileSizes.value( layer->id(), AVERAGE_TILE_SIZE ) : AVERAGE_TILE_SIZE );
 }
 
 int OfflineMapDownloader::estimatedMinutes( double tileCount )
@@ -382,9 +405,10 @@ void OfflineMapDownloader::downloadArea( QgsMapLayer *layer, InputMapSettings *m
   if ( mRunning || mPrepareThread || !isTileLayer( layer ) || isDownloadForbidden( layer ) )
     return;
 
-  if ( !isAllowedCount( tileCount( layer, mapSettings, maxZoom ) ) )
+  const QString problem = downloadProblem( layer, tileCount( layer, mapSettings, maxZoom ) );
+  if ( !problem.isEmpty() )
   {
-    emit failed( tr( "The area is too large, zoom in or choose less detail" ) );
+    emit failed( problem );
     return;
   }
 
@@ -392,7 +416,7 @@ void OfflineMapDownloader::downloadArea( QgsMapLayer *layer, InputMapSettings *m
   if ( tileSource( layer ).type == TileType::Wmts )
     downloadWmts( layer, extent, maxZoom );
   else
-    download( createRequests( layer, extent, maxZoom ) );
+    download( createRequests( layer, extent, maxZoom ), layer->id() );
 }
 
 void OfflineMapDownloader::downloadWmts( QgsMapLayer *layer, const QgsRectangle &extent, int maxZoom )
@@ -464,7 +488,8 @@ void OfflineMapDownloader::downloadWmts( QgsMapLayer *layer, const QgsRectangle 
   provider->moveToThread( mPrepareThread );
   provider.reset();
 
-  connect( mPrepareThread, &QThread::finished, this, [this, feedback, hasStoredTiles]
+  const QString layerId = layer->id();
+  connect( mPrepareThread, &QThread::finished, this, [this, feedback, hasStoredTiles, layerId]
   {
     sCapturing = false;
     mPrepareThread->deleteLater();
@@ -483,7 +508,7 @@ void OfflineMapDownloader::downloadWmts( QgsMapLayer *layer, const QgsRectangle 
 
     setRunning( false );
     if ( !requests.isEmpty() )
-      download( requests );
+      download( requests, layerId );
     else if ( *hasStoredTiles )
       emit finished( 0 );
     else
@@ -492,7 +517,7 @@ void OfflineMapDownloader::downloadWmts( QgsMapLayer *layer, const QgsRectangle 
   mPrepareThread->start();
 }
 
-void OfflineMapDownloader::download( const QList<QNetworkRequest> &requests )
+void OfflineMapDownloader::download( const QList<QNetworkRequest> &requests, const QString &layerId )
 {
   if ( mRunning || requests.isEmpty() )
     return;
@@ -506,6 +531,9 @@ void OfflineMapDownloader::download( const QList<QNetworkRequest> &requests )
   CoreUtils::log( QStringLiteral( "Offline maps" ), QStringLiteral( "Downloading %1 tiles" ).arg( requests.count() ) );
 
   mQueue = requests;
+  mLayerId = layerId;
+  mReceivedBytes = 0;
+  mReceivedTiles = 0;
   mTotal = static_cast<int>( requests.count() );
   mDone = 0;
   mStored = 0;
@@ -559,6 +587,9 @@ void OfflineMapDownloader::processQueue()
   if ( storedCount == STORED_TILES_IN_BATCH || mQueue.isEmpty() || mReplies.count() >= PARALLEL_REQUESTS )
     return;
 
+  if ( !checkSpace() )
+    return;
+
   QNetworkReply *reply = QgsNetworkAccessManager::instance()->get( mQueue.takeFirst() );
   mReplies.insert( reply );
   connect( reply, &QNetworkReply::finished, this, [this, reply] { onReplyFinished( reply ); } );
@@ -606,6 +637,8 @@ void OfflineMapDownloader::onReplyFinished( QNetworkReply *reply )
   else
   {
     mFailedInRow = 0;
+    mReceivedBytes += static_cast<double>( reply->bytesAvailable() );
+    ++mReceivedTiles;
     if ( QgsNetworkAccessManager::instance()->cache()->metaData( reply->request().url() ).isValid() )
       ++mStored;
     else
@@ -631,6 +664,28 @@ void OfflineMapDownloader::onReplyFinished( QNetworkReply *reply )
   checkFinished();
 }
 
+bool OfflineMapDownloader::checkSpace()
+{
+  const double available = static_cast<double>( OfflineMapCache::availableSpace() );
+  const double expected = expectedSize();
+
+  if ( available < MIN_FREE_SPACE || expected - mReceivedBytes > available )
+  {
+    stop();
+    emit failed( tr( "Map download stopped, there is not enough free space on your device" ) );
+    return false;
+  }
+
+  if ( expected > static_cast<double>( OfflineMapCache::sizeLimit() ) )
+  {
+    stop();
+    emit failed( tr( "Map download stopped, it is larger than the space for saved maps. Zoom in or choose less detail" ) );
+    return false;
+  }
+
+  return true;
+}
+
 void OfflineMapDownloader::checkFinished()
 {
   if ( mDone < mTotal )
@@ -652,6 +707,9 @@ void OfflineMapDownloader::stop()
 {
   mTimer.stop();
   mQueue.clear();
+
+  if ( !mLayerId.isEmpty() && mReceivedTiles >= MIN_MEASURED_TILES )
+    mTileSizes.insert( mLayerId, mReceivedBytes / mReceivedTiles );
 
   if ( mPrepareFeedback )
     mPrepareFeedback->cancel();

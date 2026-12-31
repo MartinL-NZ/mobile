@@ -269,7 +269,9 @@ MMPage {
       MMSettingsComponents.MMSettingsItem {
         width: parent.width
         title: qsTr("Saved maps")
-        description: qsTr("Background maps are saved as you view them. Click here to delete them")
+        description: __offlineMapCache.lowSpace
+                     ? qsTr("Your device is almost full, new maps are not being saved. Click here to delete saved maps")
+                     : qsTr("Background maps are saved as you view them. Click here to delete them")
         value: __offlineMapCache.size < 0 ? "" : __inputUtils.bytesToHumanSize( __offlineMapCache.size )
 
         onClicked: clearMapsDialog.open()

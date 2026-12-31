@@ -11,6 +11,7 @@
 #define OFFLINEMAPDOWNLOADER_H
 
 #include <QDateTime>
+#include <QHash>
 #include <QList>
 #include <QNetworkRequest>
 #include <QObject>
@@ -50,6 +51,9 @@ class OfflineMapDownloader : public QObject
     //! Progress of the current download [0 - 1]
     Q_PROPERTY( double progress READ progress NOTIFY progressChanged )
 
+    //! Expected size of the current download in bytes based on the tiles received so far, 0 if not known yet
+    Q_PROPERTY( double expectedSize READ expectedSize NOTIFY progressChanged )
+
   public:
     //! Maximum number of tiles in one download, to not overload tile servers
     static constexpr int MAX_TILES = 10000;
@@ -62,6 +66,7 @@ class OfflineMapDownloader : public QObject
 
     bool running() const;
     double progress() const;
+    double expectedSize() const;
 
     //! Returns whether the layer consists of online map tiles
     Q_INVOKABLE static bool isTileLayer( QgsMapLayer *layer );
@@ -81,11 +86,11 @@ class OfflineMapDownloader : public QObject
     //! Returns the most detailed zoom level that is still a reasonably small download
     Q_INVOKABLE static int suggestedZoom( QgsMapLayer *layer, InputMapSettings *mapSettings );
 
-    //! Returns whether so many tiles can be downloaded
-    Q_INVOKABLE static bool isAllowedCount( double tileCount );
+    //! Returns why so many tiles can not be downloaded, empty if they can
+    Q_INVOKABLE QString downloadProblem( QgsMapLayer *layer, double tileCount ) const;
 
-    //! Returns rough size of the download in bytes
-    Q_INVOKABLE static double estimatedSize( double tileCount );
+    //! Returns rough size of the download in bytes, more precise if some tiles of the layer were already downloaded
+    Q_INVOKABLE double estimatedSize( QgsMapLayer *layer, double tileCount ) const;
 
     //! Returns the shortest possible duration of the download in minutes
     Q_INVOKABLE static int estimatedMinutes( double tileCount );
@@ -95,8 +100,8 @@ class OfflineMapDownloader : public QObject
 
     Q_INVOKABLE void cancel();
 
-    //! Downloads and stores all \a requests
-    void download( const QList<QNetworkRequest> &requests );
+    //! Downloads and stores all \a requests, they belong to the layer \a layerId
+    void download( const QList<QNetworkRequest> &requests, const QString &layerId = QString() );
 
     //! Returns address of an XYZ raster tile, it has to be the same as the one QGIS uses for rendering
     static QString rasterTileUrl( const QString &urlTemplate, int zoom, int column, int row );
@@ -142,6 +147,9 @@ class OfflineMapDownloader : public QObject
     void setRunning( bool running );
     void processQueue();
     void checkFinished();
+
+    //! Stops the download if there is not enough space for the rest, returns false in that case
+    bool checkSpace();
     void onReplyFinished( QNetworkReply *reply );
     void stop();
 
@@ -152,6 +160,11 @@ class OfflineMapDownloader : public QObject
 
     QThread *mPrepareThread = nullptr;
     std::shared_ptr<QgsRasterBlockFeedback> mPrepareFeedback;
+
+    QString mLayerId;
+    QHash<QString, double> mTileSizes; // average size of a tile for layers
+    double mReceivedBytes = 0;
+    int mReceivedTiles = 0;
 
     int mTotal = 0;
     int mDone = 0;

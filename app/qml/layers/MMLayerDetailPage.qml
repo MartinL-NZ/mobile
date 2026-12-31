@@ -148,6 +148,14 @@ Page {
               position: __offlineMapDownloader.progress
             }
 
+            MMComponents.MMText {
+              width: parent.width
+              visible: __offlineMapDownloader.running && __offlineMapDownloader.expectedSize > 0
+              text: qsTr( "Expected size %1" ).arg( __inputUtils.bytesToHumanSize( __offlineMapDownloader.expectedSize ) )
+              font: __style.p5
+              color: __style.nightColor
+            }
+
             MMComponents.MMButton {
               width: parent.width
               visible: offlineUse.unavailableReason === "" || __offlineMapDownloader.running
