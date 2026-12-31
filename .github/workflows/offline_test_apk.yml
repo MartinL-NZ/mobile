@@ -21,7 +21,7 @@ permissions:
 jobs:
   apk:
     if: github.repository != 'MerginMaps/mobile'
-    runs-on: macos-26
+    runs-on: ubuntu-24.04
     timeout-minutes: 360
     env:
       NDK_VERSION_FULL: r28c
@@ -29,7 +29,6 @@ jobs:
       SDK_PLATFORM: android-36
       SDK_BUILD_TOOLS: 36.0.0
       CMAKE_VERSION: '4.3.2'
-      XC_VERSION: '26.4.1'
       TRIPLET: arm64-android
       ANDROID_ABI: arm64-v8a
       VCPKG_ROOT: '${{ github.workspace }}/vcpkg'
@@ -46,28 +45,23 @@ jobs:
         with:
           path: mm
 
-      # see android.yml
-      - name: Delete unused XC versions to reclaim disk space
-        run: |
-          find /Applications/Xcode_* -maxdepth 0 -type d ! -name "Xcode_${XC_VERSION}.app" -exec rm -rf {} \;
+      # see linux.yml, tools and libraries for the host are compiled too
+      - name: Free disk space
+        uses: insightsengineering/disk-space-reclaimer@v1
 
       - name: Install build dependencies
         run: |
-          brew uninstall cmake
-          brew install automake bison flex gnu-sed autoconf-archive libtool gettext openssl mono
-          echo $(brew --prefix bison)/bin >> $GITHUB_PATH
-          echo $(brew --prefix flex)/bin >> $GITHUB_PATH
-          echo $(brew --prefix gettext)/bin >> $GITHUB_PATH
+          sudo apt-get update -y
+          sudo apt-get install -y \
+            gperf autopoint '^libxcb.*-dev' libx11-xcb-dev libegl1-mesa-dev \
+            libglu1-mesa-dev libxrender-dev libxi-dev libxkbcommon-dev libxkbcommon-x11-dev \
+            autoconf automake libtool autoconf-archive bison flex gettext nasm libxrandr-dev \
+            mono-complete libltdl-dev libwayland-dev libwayland-egl-backend-dev wayland-protocols
 
       - name: Install CMake and Ninja
         uses: lukka/get-cmake@latest
         with:
           cmakeVersion: ${{ env.CMAKE_VERSION }}
-
-      - name: Setup XCode
-        uses: maxim-lobanov/setup-xcode@v1.7.0
-        with:
-          xcode-version: ${{ env.XC_VERSION }}
 
       - uses: nttld/setup-ndk@v1
         id: setup-ndk
@@ -88,7 +82,8 @@ jobs:
 
       - name: Install Android tools
         run: |
-          android sdk install "platforms/${SDK_PLATFORM}" "build-tools/${SDK_BUILD_TOOLS}" platform-tools
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager "platforms;${SDK_PLATFORM}" "build-tools;${SDK_BUILD_TOOLS}" platform-tools
 
       # the same key is needed to update an already installed test app
       - name: Restore signing key
@@ -127,7 +122,8 @@ jobs:
         env:
           TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          NUGET=$("$VCPKG_ROOT/vcpkg" fetch nuget | tail -n 1)
+          "$VCPKG_ROOT/vcpkg" fetch nuget
+          NUGET=$("$VCPKG_ROOT/vcpkg" fetch nuget | grep "nuget.*exe$" | head -n 1)
           MERGIN_FEED="https://nuget.pkg.github.com/merginmaps/index.json"
           FORK_FEED="https://nuget.pkg.github.com/$GITHUB_REPOSITORY_OWNER/index.json"
 
@@ -149,7 +145,7 @@ jobs:
           cmake \
             -DCMAKE_BUILD_TYPE=Release \
             -DANDROID_SDK_ROOT=${ANDROID_SDK_ROOT} \
-            -DVCPKG_HOST_TRIPLET=arm64-osx \
+            -DVCPKG_HOST_TRIPLET=x64-linux \
             -DVCPKG_TARGET_TRIPLET=${TRIPLET} \
             -DVCPKG_INSTALL_OPTIONS="--allow-unsupported" \
             -DANDROID_ABI=${ANDROID_ABI} \
