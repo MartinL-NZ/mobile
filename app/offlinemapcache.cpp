@@ -11,10 +11,12 @@
 
 #include <QAbstractNetworkCache>
 #include <QCoreApplication>
+#include <QDateTime>
 #include <QDir>
 #include <QDirIterator>
 #include <QGuiApplication>
 #include <QNetworkInformation>
+#include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QPointer>
 #include <QSettings>
@@ -36,10 +38,30 @@ static const QString SETTINGS_KEY = QStringLiteral( "inputApp/savedMapsOnly" );
 static constexpr qint64 MIN_CACHE_SIZE = 1024 * 1024; // zero would mean the default size
 static constexpr qint64 MAX_CACHE_SIZE = 2LL * 1024 * 1024 * 1024;
 static constexpr qint64 RESERVED_SPACE = 500LL * 1024 * 1024; // always left for projects, photos and the system
+static constexpr int CAPABILITIES_CHECK_DELAY_MS = 3000;
+static constexpr int CAPABILITIES_EXPIRATION_S = 24 * 60 * 60; // the same as in QGIS
 static constexpr int STATE_CHECK_INTERVAL_MS = 5000;
 
 std::atomic<bool> OfflineMapCache::sStoredDataOnly { false };
 std::atomic<bool> OfflineMapCache::sLowSpace { false };
+std::atomic<OfflineMapCache *> OfflineMapCache::sInstance { nullptr };
+
+// marks our own requests for capabilities
+static constexpr QNetworkRequest::Attribute CAPABILITIES_REQUEST = static_cast<QNetworkRequest::Attribute>( QNetworkRequest::User + 1001 );
+
+static bool isTileRequest( const QNetworkRequest &request )
+{
+  // index of a raster tile (QgsWmsProvider) or column of a vector tile (QgsVectorTileDataProvider::DATA_COLUMN)
+  return request.attribute( static_cast<QNetworkRequest::Attribute>( QNetworkRequest::User + 1 ) ).isValid();
+}
+
+static bool isCapabilitiesRequest( const QNetworkRequest &request )
+{
+  return request.attribute( QNetworkRequest::CacheLoadControlAttribute ).toInt() == QNetworkRequest::PreferCache &&
+         !isTileRequest( request ) &&
+         !request.attribute( CAPABILITIES_REQUEST ).toBool() &&
+         request.url().toString( QUrl::RemoveUserInfo ).contains( QLatin1String( "capabilities" ), Qt::CaseInsensitive );
+}
 
 OfflineMapCache::OfflineMapCache( QObject *parent )
   : QObject( parent )
@@ -47,6 +69,11 @@ OfflineMapCache::OfflineMapCache( QObject *parent )
   mSavedMapsOnly = QSettings().value( SETTINGS_KEY, false ).toBool();
   mStateTimer.setInterval( STATE_CHECK_INTERVAL_MS );
   connect( &mStateTimer, &QTimer::timeout, this, &OfflineMapCache::updateState );
+}
+
+OfflineMapCache::~OfflineMapCache()
+{
+  sInstance = nullptr;
 }
 
 void OfflineMapCache::configureStorage( const QString &cacheDir )
@@ -99,6 +126,8 @@ qint64 OfflineMapCache::sizeLimit()
 
 void OfflineMapCache::startMonitoring()
 {
+  sInstance = this;
+
   if ( QNetworkInformation::loadBackendByFeatures( QNetworkInformation::Feature::Reachability ) )
   {
     connect( QNetworkInformation::instance(), &QNetworkInformation::reachabilityChanged, this, &OfflineMapCache::updateState );
@@ -169,8 +198,73 @@ void OfflineMapCache::preprocessRequest( QNetworkRequest *request )
     request->setAttribute( QNetworkRequest::CacheSaveControlAttribute, false );
 
   // expired maps are used only if the provider or the user allows it, otherwise QGIS uses its cache as usual
-  if ( sStoredDataOnly && OfflineMapPolicy::isOfflineUseAllowed( request->url().host().toLower() ) )
+  const bool isCapabilities = isCapabilitiesRequest( *request );
+  if ( ( !sStoredDataOnly && !isCapabilities ) || !OfflineMapPolicy::isOfflineUseAllowed( request->url().host().toLower() ) )
+    return;
+
+  OfflineMapCache *instance = sInstance;
+  if ( isCapabilities && instance )
+  {
+    const QNetworkRequest capabilitiesRequest( *request );
+    QMetaObject::invokeMethod( instance, [instance, capabilitiesRequest] { instance->storeCapabilities( capabilitiesRequest ); }, Qt::QueuedConnection );
+  }
+
+  if ( sStoredDataOnly )
     useStoredDataOnly( request, QgsNetworkAccessManager::instance()->cache() );
+}
+
+void OfflineMapCache::storeCapabilities( const QNetworkRequest &request )
+{
+  const QUrl url = request.url();
+  if ( mPendingCapabilities.contains( url ) )
+    return;
+  mPendingCapabilities.insert( url );
+
+  // give QGIS time to download and store it, most of the servers allow that
+  QTimer::singleShot( CAPABILITIES_CHECK_DELAY_MS, this, [this, request, url]
+  {
+    const QNetworkCacheMetaData stored = QgsNetworkAccessManager::instance()->cache()->metaData( url );
+    if ( stored.isValid() && stored.expirationDate() > QDateTime::currentDateTime() )
+    {
+      mPendingCapabilities.remove( url );
+      return;
+    }
+
+    QNetworkRequest ownRequest( request );
+    ownRequest.setAttribute( CAPABILITIES_REQUEST, true );
+    ownRequest.setAttribute( QNetworkRequest::CacheLoadControlAttribute, QNetworkRequest::AlwaysNetwork );
+    ownRequest.setAttribute( QNetworkRequest::CacheSaveControlAttribute, false );
+    ownRequest.setAttribute( QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy );
+
+    QNetworkReply *reply = QgsNetworkAccessManager::instance()->get( ownRequest );
+    connect( reply, &QNetworkReply::finished, this, [this, reply, url]
+    {
+      reply->deleteLater();
+      mPendingCapabilities.remove( url );
+
+      const QByteArray data = reply->readAll();
+      if ( reply->error() != QNetworkReply::NoError || !data.contains( "Capabilities" ) )
+        return; // what was stored before is kept
+
+      QNetworkCacheMetaData metaData;
+      metaData.setUrl( url );
+      metaData.setSaveToDisk( true );
+      metaData.setLastModified( QDateTime::currentDateTime() );
+      metaData.setExpirationDate( QDateTime::currentDateTime().addSecs( CAPABILITIES_EXPIRATION_S ) );
+      metaData.setRawHeaders( { qMakePair( QByteArray( "Content-Type" ), reply->rawHeader( "Content-Type" ) ) } );
+      QNetworkCacheMetaData::AttributesMap attributes;
+      attributes.insert( QNetworkRequest::HttpStatusCodeAttribute, 200 );
+      metaData.setAttributes( attributes );
+
+      QAbstractNetworkCache *cache = QgsNetworkAccessManager::instance()->cache();
+      if ( QIODevice *device = cache->prepare( metaData ) )
+      {
+        device->write( data );
+        cache->insert( device );
+        CoreUtils::log( QStringLiteral( "Offline maps" ), QStringLiteral( "Stored capabilities of %1" ).arg( url.host() ) );
+      }
+    } );
+  } );
 }
 
 void OfflineMapCache::useStoredDataOnly( QNetworkRequest *request, QAbstractNetworkCache *cache )
@@ -183,7 +277,11 @@ void OfflineMapCache::useStoredDataOnly( QNetworkRequest *request, QAbstractNetw
   if ( !loadControl.isValid() || loadControl.toInt() != QNetworkRequest::PreferCache )
     return;
 
-  const QNetworkCacheMetaData::RawHeaderList headers = cache->metaData( request->url() ).rawHeaders();
+  const QNetworkCacheMetaData metaData = cache->metaData( request->url() );
+  if ( !metaData.isValid() && isCapabilitiesRequest( *request ) )
+    return;
+
+  const QNetworkCacheMetaData::RawHeaderList headers = metaData.rawHeaders();
   for ( const QNetworkCacheMetaData::RawHeader &header : headers )
   {
     // AlwaysCache always refuses these responses, PreferCache can return them until they expire (depends on Qt version)
