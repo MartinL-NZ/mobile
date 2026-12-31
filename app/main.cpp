@@ -513,6 +513,7 @@ int main( int argc, char *argv[] )
   QgsNetworkAccessManager::instance()->setRequestPreprocessor( []( QNetworkRequest * r )
   {
     r->setAttribute( QNetworkRequest::Http2AllowedAttribute, false );
+    OfflineMapDownloader::captureRequest( r );
     OfflineMapCache::preprocessRequest( r );
   } );
 

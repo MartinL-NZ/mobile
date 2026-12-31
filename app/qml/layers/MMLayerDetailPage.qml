@@ -121,12 +121,12 @@ Page {
           Column {
             id: offlineUse
 
-            property bool isForbidden: __offlineMapDownloader.isDownloadForbidden( layerDetailData.mapLayer )
+            property string unavailableReason: __offlineMapDownloader.unavailableReason( layerDetailData.mapLayer )
 
             width: parent.width
             spacing: __style.margin8
 
-            visible: __offlineMapDownloader.isTileLayer( layerDetailData.mapLayer )
+            visible: unavailableReason !== "" || __offlineMapDownloader.isTileLayer( layerDetailData.mapLayer )
 
             MMComponents.MMText {
               text: qsTr( "Offline use" )
@@ -135,8 +135,8 @@ Page {
 
             MMComponents.MMText {
               width: parent.width
-              visible: offlineUse.isForbidden
-              text: qsTr( "The provider of this map does not allow downloading it for offline use." )
+              visible: offlineUse.unavailableReason !== ""
+              text: offlineUse.unavailableReason
               wrapMode: Text.WordWrap
               font: __style.p5
               color: __style.nightColor
@@ -150,7 +150,7 @@ Page {
 
             MMComponents.MMButton {
               width: parent.width
-              visible: !offlineUse.isForbidden || __offlineMapDownloader.running
+              visible: offlineUse.unavailableReason === "" || __offlineMapDownloader.running
               type: MMComponents.MMButton.Types.Secondary
               text: __offlineMapDownloader.running ? qsTr( "Cancel download" ) : qsTr( "Download this area" )
 

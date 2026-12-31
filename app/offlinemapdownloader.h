@@ -10,17 +10,23 @@
 #ifndef OFFLINEMAPDOWNLOADER_H
 #define OFFLINEMAPDOWNLOADER_H
 
+#include <QDateTime>
 #include <QList>
 #include <QNetworkRequest>
 #include <QObject>
 #include <QSet>
 #include <QString>
+#include <QTimer>
+
+#include <memory>
 
 #include "inputmapsettings.h"
 #include "qgsmaplayer.h"
 #include "qgsrectangle.h"
 
 class QNetworkReply;
+class QThread;
+class QgsRasterBlockFeedback;
 
 /**
  * Downloads map tiles of an area, so that they can be viewed offline.
@@ -29,7 +35,11 @@ class QNetworkReply;
  * managed by OfflineMapCache and there is no need to change data source of the layer. Tiles that
  * are already stored and did not expire are not downloaded again.
  *
- * Works for XYZ raster and vector tile layers.
+ * Works for XYZ raster, WMTS and vector tile layers.
+ *
+ * Addresses of WMTS tiles depend on capabilities of the service, which are private to the QGIS provider. Therefore
+ * we let the provider draw the area in background, but its requests are captured in captureRequest() before
+ * they are sent and the tiles are then downloaded in the same way as for the other layers.
  */
 class OfflineMapDownloader : public QObject
 {
@@ -45,6 +55,10 @@ class OfflineMapDownloader : public QObject
     static constexpr int MAX_TILES = 10000;
 
     explicit OfflineMapDownloader( QObject *parent = nullptr );
+    ~OfflineMapDownloader() override;
+
+    //! Has to be called for all QGIS network requests before they are sent. Thread-safe.
+    static void captureRequest( QNetworkRequest *request );
 
     bool running() const;
     double progress() const;
@@ -54,6 +68,9 @@ class OfflineMapDownloader : public QObject
 
     //! Returns whether the provider is known to forbid downloading of its tiles for offline use
     Q_INVOKABLE static bool isDownloadForbidden( QgsMapLayer *layer );
+
+    //! Returns why an online map can not be downloaded, empty if it can or if the layer is not an online map
+    Q_INVOKABLE static QString unavailableReason( QgsMapLayer *layer );
 
     Q_INVOKABLE static int minimumZoom( QgsMapLayer *layer );
     Q_INVOKABLE static int maximumZoom( QgsMapLayer *layer );
@@ -69,6 +86,9 @@ class OfflineMapDownloader : public QObject
 
     //! Returns rough size of the download in bytes
     Q_INVOKABLE static double estimatedSize( double tileCount );
+
+    //! Returns the shortest possible duration of the download in minutes
+    Q_INVOKABLE static int estimatedMinutes( double tileCount );
 
     //! Downloads the area visible in \a mapSettings for all zoom levels up to \a maxZoom
     Q_INVOKABLE void downloadArea( QgsMapLayer *layer, InputMapSettings *mapSettings, int maxZoom );
@@ -94,32 +114,52 @@ class OfflineMapDownloader : public QObject
     void failed( const QString &message );
 
   private:
+    enum class TileType
+    {
+      Unsupported,
+      Vector,
+      Xyz,
+      Wmts
+    };
+
     //! Source of tiles, extracted from a layer
     struct TileSource
     {
-      bool isValid = false;
-      bool isRaster = false;
-      QString url; // used only for raster
+      TileType type = TileType::Unsupported;
+      QString url;
       int minZoom = 0;
       int maxZoom = 0;
+      QList<double> resolutions; // only for WMTS, zoom level is an index to this list
     };
 
     static TileSource tileSource( QgsMapLayer *layer );
     static QgsRectangle layerExtent( QgsMapLayer *layer, InputMapSettings *mapSettings );
     static QList<QNetworkRequest> createRequests( QgsMapLayer *layer, const QgsRectangle &extent, int maxZoom );
 
-    void startNextRequests();
+    //! Finds out requests for WMTS tiles in background and downloads them
+    void downloadWmts( QgsMapLayer *layer, const QgsRectangle &extent, int maxZoom );
+
+    void setRunning( bool running );
+    void processQueue();
+    void checkFinished();
     void onReplyFinished( QNetworkReply *reply );
     void stop();
 
     QList<QNetworkRequest> mQueue;
     QSet<QNetworkReply *> mReplies;
+    QTimer mTimer; // limits number of requests per minute
+    QDateTime mPausedUntil; // the server asked us to slow down
+
+    QThread *mPrepareThread = nullptr;
+    std::shared_ptr<QgsRasterBlockFeedback> mPrepareFeedback;
+
     int mTotal = 0;
     int mDone = 0;
     int mStored = 0;
     int mNotStored = 0;
     int mFailed = 0;
     int mFailedInRow = 0;
+    int mRateLimited = 0;
     bool mRunning = false;
 };
 

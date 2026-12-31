@@ -77,7 +77,10 @@ MMDrawerDialog {
       font: __style.p5
       color: internal.isAllowed ? __style.nightColor : __style.grapeColor
       text: internal.isAllowed
-            ? qsTr( "%1 map tiles, roughly %2" ).arg( internal.tileCount ).arg( __inputUtils.bytesToHumanSize( __offlineMapDownloader.estimatedSize( internal.tileCount ) ) )
+            ? qsTr( "%1 map tiles, roughly %2 and at least %3 min" )
+              .arg( internal.tileCount )
+              .arg( __inputUtils.bytesToHumanSize( __offlineMapDownloader.estimatedSize( internal.tileCount ) ) )
+              .arg( __offlineMapDownloader.estimatedMinutes( internal.tileCount ) )
             : qsTr( "The area is too large, zoom in or choose less detail" )
     }
   }

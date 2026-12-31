@@ -36,7 +36,7 @@ class TileServer : public QTcpServer
             ++requestCount;
             if ( response.isEmpty() )
               return; // never respond
-            socket->write( response );
+            socket->write( requestCount == 1 && !firstResponse.isEmpty() ? firstResponse : response );
             socket->disconnectFromHost();
           } );
           connect( socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater );
@@ -59,6 +59,7 @@ class TileServer : public QTcpServer
     }
 
     int requestCount = 0;
+    QByteArray firstResponse; // if set, used for the first request
 };
 
 static QByteArray response( const QByteArray &status, const QByteArray &headers, const QByteArray &body )
@@ -111,7 +112,7 @@ void TestOfflineMapDownloader::testDownload()
 
   downloader.download( requests );
   QVERIFY( downloader.running() );
-  QTRY_VERIFY( !downloader.running() );
+  QTRY_VERIFY_WITH_TIMEOUT( !downloader.running(), 20000 );
 
   QCOMPARE( finishedSpy.count(), succeeds ? 1 : 0 );
   QCOMPARE( failedSpy.count(), succeeds ? 0 : 1 );
@@ -130,9 +131,25 @@ void TestOfflineMapDownloader::testDownload()
   {
     // nothing is downloaded for the second time
     downloader.download( requests );
-    QTRY_COMPARE( finishedSpy.count(), 2 );
+    QTRY_COMPARE_WITH_TIMEOUT( finishedSpy.count(), 2, 20000 );
     QCOMPARE( server.requestCount, tiles );
   }
+}
+
+void TestOfflineMapDownloader::testRateLimit()
+{
+  TileServer server( response( "200 OK", "Cache-Control: max-age=3600\r\n", "tile" ) );
+  server.firstResponse = response( "429 Too Many Requests", "Retry-After: 1\r\n", "slow down" );
+  const QList<QNetworkRequest> requests = server.requests( 5 );
+
+  OfflineMapDownloader downloader;
+  QSignalSpy finishedSpy( &downloader, &OfflineMapDownloader::finished );
+  downloader.download( requests );
+  QTRY_COMPARE_WITH_TIMEOUT( finishedSpy.count(), 1, 10000 );
+
+  // the refused tile was requested again
+  QCOMPARE( finishedSpy.first().first().toInt(), 0 );
+  QCOMPARE( server.requestCount, 6 );
 }
 
 void TestOfflineMapDownloader::testCancel()

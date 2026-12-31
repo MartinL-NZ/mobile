@@ -21,6 +21,7 @@ class TestOfflineMapDownloader : public QObject
     void testForbiddenUrl();
     void testDownload_data();
     void testDownload();
+    void testRateLimit();
     void testCancel();
 };
 
