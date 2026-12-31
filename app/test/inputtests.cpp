@@ -24,6 +24,8 @@
 #include "testformeditors.h"
 #include "testmodels.h"
 #include "testcoreutils.h"
+#include "testofflinemapcache.h"
+#include "testofflinemapdownloader.h"
 #include "testimageutils.h"
 #include "testmaptools.h"
 #include "testlayertree.h"
@@ -159,6 +161,16 @@ int InputTests::runTest() const
   {
     TestCoreUtils coreUtilsTest;
     nFailed = QTest::qExec( &coreUtilsTest, mTestArgs );
+  }
+  else if ( mTestRequested == "--testOfflineMapCache" )
+  {
+    TestOfflineMapCache offlineMapCacheTest;
+    nFailed = QTest::qExec( &offlineMapCacheTest, mTestArgs );
+  }
+  else if ( mTestRequested == "--testOfflineMapDownloader" )
+  {
+    TestOfflineMapDownloader offlineMapDownloaderTest;
+    nFailed = QTest::qExec( &offlineMapDownloaderTest, mTestArgs );
   }
   else if ( mTestRequested == "--testImageUtils" )
   {

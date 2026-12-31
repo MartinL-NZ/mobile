@@ -117,6 +117,62 @@ Page {
 
           MMComponents.MMListSpacer { height: __style.spacing20 }
 
+          // offline use
+          Column {
+            id: offlineUse
+
+            property string unavailableReason: __offlineMapDownloader.unavailableReason( layerDetailData.mapLayer )
+
+            width: parent.width
+            spacing: __style.margin8
+
+            visible: unavailableReason !== "" || __offlineMapDownloader.isTileLayer( layerDetailData.mapLayer )
+
+            MMComponents.MMText {
+              text: qsTr( "Offline use" )
+              font: __style.p6
+            }
+
+            MMComponents.MMText {
+              width: parent.width
+              visible: offlineUse.unavailableReason !== ""
+              text: offlineUse.unavailableReason
+              wrapMode: Text.WordWrap
+              font: __style.p5
+              color: __style.nightColor
+            }
+
+            MMComponents.MMProgressBar {
+              width: parent.width
+              visible: __offlineMapDownloader.running
+              position: __offlineMapDownloader.progress
+            }
+
+            MMComponents.MMText {
+              width: parent.width
+              visible: __offlineMapDownloader.running && __offlineMapDownloader.expectedSize > 0
+              text: qsTr( "Expected size %1" ).arg( __inputUtils.bytesToHumanSize( __offlineMapDownloader.expectedSize ) )
+              font: __style.p5
+              color: __style.nightColor
+            }
+
+            MMComponents.MMButton {
+              width: parent.width
+              visible: offlineUse.unavailableReason === "" || __offlineMapDownloader.running
+              type: MMComponents.MMButton.Types.Secondary
+              text: __offlineMapDownloader.running ? qsTr( "Cancel download" ) : qsTr( "Download this area" )
+
+              onClicked: {
+                if ( __offlineMapDownloader.running )
+                  __offlineMapDownloader.cancel()
+                else
+                  downloadAreaDrawer.open()
+              }
+            }
+
+            MMComponents.MMListSpacer { height: __style.spacing20 }
+          }
+
           // legend
           Column {
             id: legendWrapper
@@ -323,6 +379,12 @@ Page {
     {
       content.addItem( layerDetailPageComponent.createObject( content ) )
     }
+  }
+
+  MMDownloadAreaDrawer {
+    id: downloadAreaDrawer
+
+    mapLayer: layerDetailData.mapLayer
   }
 
   QtObject {

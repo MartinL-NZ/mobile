@@ -72,6 +72,8 @@
 #include "qgsunittypes.h"
 #include "mmstyle.h"
 #include "notificationmodel.h"
+#include "offlinemapcache.h"
+#include "offlinemapdownloader.h"
 
 #include "rememberattributescontroller.h"
 #include "attributecontroller.h"
@@ -223,7 +225,7 @@ static void setEnvironmentQgisPrefixPath()
   qDebug() << "QGIS_PREFIX_PATH: " << QString::fromLocal8Bit( qgetenv( "QGIS_PREFIX_PATH" ) );
 }
 
-static void init_qgis( const QString &pkgPath )
+static void init_qgis( const QString &pkgPath, const QString &mapCacheDir )
 {
   QgsApplication::init();
 
@@ -232,6 +234,9 @@ static void init_qgis( const QString &pkgPath )
   QgsApplication::setPluginPath( QApplication::applicationDirPath() );
 #endif
   QgsApplication::setPkgDataPath( pkgPath );
+
+  // the first network manager is created in initQgis()
+  OfflineMapCache::configureStorage( mapCacheDir );
 
   QgsApplication::initQgis();
 
@@ -468,7 +473,15 @@ int main( int argc, char *argv[] )
 
   init_pg( dataDir );
 
-  init_qgis( appBundleDir );
+  // outside of the projects folder, so that the stored maps are not synchronized
+#ifdef Q_OS_IOS
+  // documents are visible to the user on iOS
+  const QString mapCacheDir = QStandardPaths::writableLocation( QStandardPaths::AppDataLocation ) + "/offline-maps";
+#else
+  const QString mapCacheDir = dataDir + "/offline-maps";
+#endif
+
+  init_qgis( appBundleDir, mapCacheDir );
 
 #ifdef DESKTOP_OS
   if ( argc > 0 )
@@ -500,7 +513,13 @@ int main( int argc, char *argv[] )
   QgsNetworkAccessManager::instance()->setRequestPreprocessor( []( QNetworkRequest * r )
   {
     r->setAttribute( QNetworkRequest::Http2AllowedAttribute, false );
+    OfflineMapDownloader::captureRequest( r );
+    OfflineMapCache::preprocessRequest( r );
   } );
+
+  // start before any project is loaded, WMS layers need stored capabilities to load when offline
+  OfflineMapCache offlineMapCache;
+  offlineMapCache.startMonitoring();
 
   // we define engine sooner as some classes are needed for creation of others, but QML engine is responsible for
   // creation of those required classes
@@ -575,6 +594,31 @@ int main( int argc, char *argv[] )
     pk->setElevationTransformationEnabled( elevationTransformationEnabled );
 
     pk->refreshPositionTransformer( project->transformContext() );
+  } );
+
+  OfflineMapDownloader offlineMapDownloader;
+  QObject::connect( &offlineMapDownloader, &OfflineMapDownloader::finished, &lambdaContext, [&notificationModel, &offlineMapCache]( int failedCount )
+  {
+    if ( failedCount == 0 )
+      notificationModel.addSuccess( QObject::tr( "Map area saved for offline use" ) );
+    else
+      notificationModel.addInfo( QObject::tr( "Map area saved, but %n tile(s) could not be downloaded. Download it again to add them", nullptr, failedCount ) );
+    offlineMapCache.updateSize();
+  } );
+  QObject::connect( &offlineMapDownloader, &OfflineMapDownloader::failed, &lambdaContext, [&notificationModel]( const QString & message )
+  {
+    notificationModel.addError( message );
+  } );
+
+  // draw background maps again when the connection is back or lost
+  QObject::connect( &offlineMapCache, &OfflineMapCache::storedDataOnlyChanged, &lambdaContext, [&activeProject]
+  {
+    const QMap<QString, QgsMapLayer *> layers = activeProject.qgsProject()->mapLayers();
+    for ( QgsMapLayer *layer : layers )
+    {
+      if ( layer->type() == Qgis::LayerType::Raster || layer->type() == Qgis::LayerType::VectorTile )
+        layer->triggerRepaint();
+    }
   } );
 
   // the automatic sync request on cold start will fail on MerginApiStatus not being initialized yet, so we call it again
@@ -840,6 +884,8 @@ int main( int argc, char *argv[] )
   engine.rootContext()->setContextProperty( "__appwindowvisibility", appWindowVisibility );
 
   engine.rootContext()->setContextProperty( "__version", version );
+  engine.rootContext()->setContextProperty( "__offlineMapCache", &offlineMapCache );
+  engine.rootContext()->setContextProperty( "__offlineMapDownloader", &offlineMapDownloader );
 
 
   // Set simulated position for desktop builds

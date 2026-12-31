@@ -45,6 +45,8 @@ MMPage {
     ListElement { text: qsTr("Project home"); description: qsTr("See all your downloaded projects") } // AppSettings.StartupProjectHome
   }
 
+  Component.onCompleted: __offlineMapCache.updateSize()
+
   pageBottomMarginPolicy: MMPage.BottomMarginPolicy.PaintBehindSystemBar
 
   pageContent: MMScrollView {
@@ -244,6 +246,40 @@ MMPage {
       Item { width: 1; height: 1 }
 
       Text {
+        text: qsTr("Offline maps")
+        wrapMode: Text.WordWrap
+        width: parent.width
+        font: __style.h3
+        color: __style.forestColor
+      }
+
+      Item { width: 1; height: 1 }
+
+      MMSettingsComponents.MMSettingsSwitch {
+        width: parent.width
+        title: qsTr("Use saved maps only")
+        description: qsTr("Show background maps you have already viewed without loading new ones, useful when the signal is weak")
+        checked: __offlineMapCache.savedMapsOnly
+
+        onClicked: __offlineMapCache.savedMapsOnly = !checked
+      }
+
+      MMLine {}
+
+      MMSettingsComponents.MMSettingsItem {
+        width: parent.width
+        title: qsTr("Saved maps")
+        description: __offlineMapCache.lowSpace
+                     ? qsTr("Your device is almost full, new maps are not being saved. Click here to delete saved maps")
+                     : qsTr("Background maps are saved as you view them. Click here to delete them")
+        value: __offlineMapCache.size < 0 ? "" : __inputUtils.bytesToHumanSize( __offlineMapCache.size )
+
+        onClicked: clearMapsDialog.open()
+      }
+
+      Item { width: 1; height: 1 }
+
+      Text {
         text: qsTr("General")
         wrapMode: Text.WordWrap
         width: parent.width
@@ -362,5 +398,22 @@ MMPage {
 
       MMListFooterSpacer{}
     }
+  }
+
+  MMDrawerDialog {
+    id: clearMapsDialog
+
+    imageSource: __style.negativeMMSymbolImage
+    title: qsTr("Delete saved maps")
+    description: qsTr("Background maps will not be available offline until you view them again. Your projects are not affected.")
+    primaryButton.text: qsTr("Delete")
+    secondaryButton.text: qsTr("Cancel")
+
+    onPrimaryButtonClicked: {
+      __offlineMapCache.clear()
+      close()
+    }
+
+    onSecondaryButtonClicked: close()
   }
 }
