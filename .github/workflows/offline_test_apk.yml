@@ -69,6 +69,17 @@ jobs:
           ndk-version: ${{ env.NDK_VERSION_FULL }}
           add-to-path: true
 
+      # the preinstalled SDK and NDK were removed to get more disk space
+      - name: Prepare Android folders
+        run: |
+          SDK_DIR="$RUNNER_TEMP/android-sdk"
+          mkdir -p "$SDK_DIR"
+          echo "ANDROID_SDK_ROOT=$SDK_DIR" >> $GITHUB_ENV
+          echo "ANDROID_HOME=$SDK_DIR" >> $GITHUB_ENV
+          for VAR in ANDROID_NDK ANDROID_NDK_HOME ANDROID_NDK_ROOT ANDROID_NDK_LATEST_HOME; do
+            echo "$VAR=${{ steps.setup-ndk.outputs.ndk-path }}" >> $GITHUB_ENV
+          done
+
       - name: Set up JDK
         uses: actions/setup-java@v5
         with:
@@ -82,8 +93,12 @@ jobs:
 
       - name: Install Android tools
         run: |
-          yes | sdkmanager --licenses > /dev/null || true
-          sdkmanager "platforms;${SDK_PLATFORM}" "build-tools;${SDK_BUILD_TOOLS}" platform-tools
+          if command -v android > /dev/null; then
+            android sdk install "platforms/${SDK_PLATFORM}" "build-tools/${SDK_BUILD_TOOLS}" platform-tools
+          else
+            sdkmanager "platforms;${SDK_PLATFORM}" "build-tools;${SDK_BUILD_TOOLS}" platform-tools
+          fi
+          ls "$ANDROID_SDK_ROOT/platforms/${SDK_PLATFORM}" "$ANDROID_SDK_ROOT/build-tools/${SDK_BUILD_TOOLS}"
 
       # the same key is needed to update an already installed test app
       - name: Restore signing key
