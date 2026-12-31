@@ -18,7 +18,7 @@ MMDrawerDialog {
 
   imageSource: __style.positiveMMSymbolImage
   title: qsTr( "Download this area" )
-  description: qsTr( "The area you see on the map will be saved for offline use. Only download maps if the terms of their provider allow it." )
+  description: qsTr( "The area you see on the map will be saved for offline use." )
 
   primaryButton.text: qsTr( "Download" )
   primaryButton.enabled: internal.problem === ""

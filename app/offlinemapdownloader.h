@@ -22,6 +22,7 @@
 #include <memory>
 
 #include "inputmapsettings.h"
+#include "offlinemappolicy.h"
 #include "qgsmaplayer.h"
 #include "qgsrectangle.h"
 
@@ -55,13 +56,13 @@ class OfflineMapDownloader : public QObject
     Q_PROPERTY( double expectedSize READ expectedSize NOTIFY progressChanged )
 
   public:
-    //! Maximum number of tiles in one download, to not overload tile servers
-    static constexpr int MAX_TILES = 10000;
-
     explicit OfflineMapDownloader( QObject *parent = nullptr );
     ~OfflineMapDownloader() override;
 
-    //! Has to be called for all QGIS network requests before they are sent. Thread-safe.
+    /**
+     * Has to be called for all QGIS network requests before they are sent. Thread-safe.
+     * Captures requests for WMTS tiles and identifies the app in requests sent by the downloader.
+     */
     static void captureRequest( QNetworkRequest *request );
 
     bool running() const;
@@ -71,8 +72,15 @@ class OfflineMapDownloader : public QObject
     //! Returns whether the layer consists of online map tiles
     Q_INVOKABLE static bool isTileLayer( QgsMapLayer *layer );
 
-    //! Returns whether the provider is known to forbid downloading of its tiles for offline use
-    Q_INVOKABLE static bool isDownloadForbidden( QgsMapLayer *layer );
+    //! Returns whether the user has to confirm to have a permission before the layer can be used offline
+    Q_INVOKABLE static bool needsApproval( QgsMapLayer *layer );
+
+    //! Returns whether the user confirmed to have a permission to use the layer offline
+    Q_INVOKABLE static bool isApproved( QgsMapLayer *layer );
+    Q_INVOKABLE static void setApproved( QgsMapLayer *layer, bool approved );
+
+    //! Returns host of the map provider
+    Q_INVOKABLE static QString providerHost( QgsMapLayer *layer );
 
     //! Returns why an online map can not be downloaded, empty if it can or if the layer is not an online map
     Q_INVOKABLE static QString unavailableReason( QgsMapLayer *layer );
@@ -105,8 +113,6 @@ class OfflineMapDownloader : public QObject
 
     //! Returns address of an XYZ raster tile, it has to be the same as the one QGIS uses for rendering
     static QString rasterTileUrl( const QString &urlTemplate, int zoom, int column, int row );
-
-    static bool isForbiddenUrl( const QString &url );
 
   signals:
     void runningChanged();
@@ -148,6 +154,9 @@ class OfflineMapDownloader : public QObject
     void processQueue();
     void checkFinished();
 
+    //! Checks that all \a requests are permitted, \a layerHost is the host the user could have approved
+    static bool checkPermissions( const QList<QNetworkRequest> &requests, const QString &layerHost );
+
     //! Stops the download if there is not enough space for the rest, returns false in that case
     bool checkSpace();
     void onReplyFinished( QNetworkReply *reply );
@@ -162,6 +171,7 @@ class OfflineMapDownloader : public QObject
     std::shared_ptr<QgsRasterBlockFeedback> mPrepareFeedback;
 
     QString mLayerId;
+    OfflineMapPolicy::Rule mRule; // limits of the provider for the current download
     QHash<QString, double> mTileSizes; // average size of a tile for layers
     double mReceivedBytes = 0;
     int mReceivedTiles = 0;

@@ -15,6 +15,7 @@
 #include <QTcpSocket>
 
 #include "offlinemapdownloader.h"
+#include "offlinemappolicy.h"
 #include "qgsnetworkaccessmanager.h"
 
 //! Minimal HTTP server, returns the same response to all requests
@@ -75,11 +76,86 @@ void TestOfflineMapDownloader::testRasterTileUrl()
   QCOMPARE( OfflineMapDownloader::rasterTileUrl( "https://a.com/{q}.jpg", 3, 3, 5 ), QString( "https://a.com/213.jpg" ) );
 }
 
-void TestOfflineMapDownloader::testForbiddenUrl()
+void TestOfflineMapDownloader::initTestCase()
 {
-  QVERIFY( OfflineMapDownloader::isForbiddenUrl( "https://tile.openstreetmap.org/{z}/{x}/{y}.png" ) );
-  QVERIFY( OfflineMapDownloader::isForbiddenUrl( "http://a.tile.openstreetmap.org/{z}/{x}/{y}.png" ) );
-  QVERIFY( !OfflineMapDownloader::isForbiddenUrl( "https://tiles.example.com/{z}/{x}/{y}.png" ) );
+  OfflineMapPolicy::setApproved( "127.0.0.1", true );
+}
+
+void TestOfflineMapDownloader::cleanupTestCase()
+{
+  OfflineMapPolicy::setApproved( "127.0.0.1", false );
+}
+
+void TestOfflineMapDownloader::testPolicy_data()
+{
+  QTest::addColumn<QString>( "url" );
+  QTest::addColumn<QString>( "host" );
+  QTest::addColumn<int>( "permission" );
+
+  const int allowed = static_cast<int>( OfflineMapPolicy::Permission::Allowed );
+  const int forbidden = static_cast<int>( OfflineMapPolicy::Permission::Forbidden );
+  const int needsApproval = static_cast<int>( OfflineMapPolicy::Permission::NeedsApproval );
+
+  QTest::newRow( "LINZ" ) << "https://basemaps.linz.govt.nz/v1/tiles/aerial/WMTSCapabilities.xml?api=KEY" << "basemaps.linz.govt.nz" << allowed;
+  QTest::newRow( "OpenFreeMap" ) << "https://tiles.openfreemap.org/planet/{z}/{x}/{y}.pbf" << "tiles.openfreemap.org" << allowed;
+  QTest::newRow( "OSM" ) << "https://tile.openstreetmap.org/{z}/{x}/{y}.png" << "tile.openstreetmap.org" << forbidden;
+  QTest::newRow( "OSM subdomain" ) << "HTTP://A.Tile.OpenStreetMap.org:80/{z}/{x}/{y}.png" << "a.tile.openstreetmap.org" << forbidden;
+  QTest::newRow( "Google" ) << "https://mt1.google.com/vt/lyrs=s&x={x}&y={y}&z={z}" << "mt1.google.com" << forbidden;
+  QTest::newRow( "Bing" ) << "http://ecn.t3.tiles.virtualearth.net/tiles/a{q}.jpeg?g=1" << "ecn.t3.tiles.virtualearth.net" << forbidden;
+  QTest::newRow( "Esri" ) << "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}" << "server.arcgisonline.com" << forbidden;
+  QTest::newRow( "Esri customer" ) << "https://tiles.arcgis.com/tiles/abc/{z}/{y}/{x}" << "tiles.arcgis.com" << needsApproval;
+  QTest::newRow( "own server" ) << "https://user:pass@tiles.example.com/{z}/{x}/{y}.png" << "tiles.example.com" << needsApproval;
+  QTest::newRow( "similar name" ) << "https://notgoogle.com/{z}/{x}/{y}.png" << "notgoogle.com" << needsApproval;
+  QTest::newRow( "name in path" ) << "https://tiles.example.com/basemaps.linz.govt.nz/{z}/{x}/{y}.png" << "tiles.example.com" << needsApproval;
+}
+
+void TestOfflineMapDownloader::testPolicy()
+{
+  QFETCH( QString, url );
+  QFETCH( QString, host );
+  QFETCH( int, permission );
+
+  QCOMPARE( OfflineMapPolicy::host( url ), host );
+  QCOMPARE( static_cast<int>( OfflineMapPolicy::rule( host ).permission ), permission );
+  QCOMPARE( OfflineMapPolicy::isOfflineUseAllowed( host ), permission == static_cast<int>( OfflineMapPolicy::Permission::Allowed ) );
+}
+
+void TestOfflineMapDownloader::testApproval()
+{
+  OfflineMapPolicy::setApproved( "maps.example.com", true );
+  QVERIFY( OfflineMapPolicy::isOfflineUseAllowed( "maps.example.com" ) );
+  QVERIFY( !OfflineMapPolicy::isOfflineUseAllowed( "other.example.com" ) );
+
+  // tiles on another host follow the approved one
+  OfflineMapPolicy::approveTileHost( "maps.example.com", "cdn.example.com" );
+  QVERIFY( OfflineMapPolicy::isOfflineUseAllowed( "cdn.example.com" ) );
+  OfflineMapPolicy::approveTileHost( "unknown.example.com", "other.example.com" );
+  QVERIFY( !OfflineMapPolicy::isOfflineUseAllowed( "other.example.com" ) );
+
+  OfflineMapPolicy::setApproved( "maps.example.com", false );
+  QVERIFY( !OfflineMapPolicy::isOfflineUseAllowed( "maps.example.com" ) );
+  QVERIFY( !OfflineMapPolicy::isOfflineUseAllowed( "cdn.example.com" ) );
+
+  // it is not possible to approve what the provider forbids
+  OfflineMapPolicy::setApproved( "mt1.google.com", true );
+  OfflineMapPolicy::approveTileHost( "basemaps.linz.govt.nz", "mt1.google.com" );
+  QVERIFY( !OfflineMapPolicy::isOfflineUseAllowed( "mt1.google.com" ) );
+}
+
+void TestOfflineMapDownloader::testDownloadNeedsApproval()
+{
+  TileServer server( response( "200 OK", "Cache-Control: max-age=3600\r\n", "tile" ) );
+  OfflineMapDownloader downloader;
+  QSignalSpy failedSpy( &downloader, &OfflineMapDownloader::failed );
+
+  OfflineMapPolicy::setApproved( "127.0.0.1", false );
+  downloader.download( server.requests( 5 ) );
+  OfflineMapPolicy::setApproved( "127.0.0.1", true );
+
+  QVERIFY( !downloader.running() );
+  QCOMPARE( failedSpy.count(), 1 );
+  QTest::qWait( 200 );
+  QCOMPARE( server.requestCount, 0 );
 }
 
 void TestOfflineMapDownloader::testDownload_data()
@@ -167,5 +243,5 @@ void TestOfflineMapDownloader::testCancel()
   QTest::qWait( 100 );
   QCOMPARE( finishedSpy.count(), 0 );
   QCOMPARE( failedSpy.count(), 0 );
-  QVERIFY( server.requestCount <= 6 );
+  QVERIFY( server.requestCount <= 4 );
 }

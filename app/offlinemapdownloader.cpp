@@ -37,7 +37,6 @@
 #include "coreutils.h"
 #include "offlinemapcache.h"
 
-static constexpr int PARALLEL_REQUESTS = 6;
 static constexpr int SUGGESTED_TILES = 1000;
 static constexpr int MAX_FAILED_IN_ROW = 20;
 static constexpr int MAX_NOT_STORED = 10;
@@ -47,11 +46,15 @@ static constexpr int STORED_TILES_IN_BATCH = 100;
 static constexpr int WMTS_TILES_IN_BLOCK = 8;
 static constexpr double AVERAGE_TILE_SIZE = 30 * 1024; // used until we know better
 static constexpr int MIN_MEASURED_TILES = 20;
+static constexpr int MIN_TILES_TO_STOP = 100; // less detailed tiles come first and they can be larger than the rest
 static constexpr double MIN_FREE_SPACE = 5 * 1024 * 1024; // on top of the reserve, for requests in progress
 static constexpr int DEFAULT_RASTER_MAX_ZOOM = 18; // the same as in QGIS
 
 // QgsWmsProvider marks its tile requests with this attribute, see TileAttribute in qgswmscapabilities.h
 static constexpr QNetworkRequest::Attribute TILE_RENDERER_USAGE = static_cast<QNetworkRequest::Attribute>( QNetworkRequest::User + 5 );
+
+// marks requests sent by the downloader
+static constexpr QNetworkRequest::Attribute DOWNLOADER_REQUEST = static_cast<QNetworkRequest::Attribute>( QNetworkRequest::User + 1000 );
 
 // requests are sent from a thread shared by all layers, not from the one that draws
 static std::atomic<bool> sCapturing { false };
@@ -79,7 +82,14 @@ OfflineMapDownloader::~OfflineMapDownloader()
 
 void OfflineMapDownloader::captureRequest( QNetworkRequest *request )
 {
-  if ( !sCapturing || !request )
+  if ( !request )
+    return;
+
+  // some providers require it for downloads, QGIS always overwrites the header
+  if ( request->attribute( DOWNLOADER_REQUEST ).toBool() )
+    request->setRawHeader( "User-Agent", QStringLiteral( "MerginMapsMobile/%1 (offline map download)" ).arg( CoreUtils::appVersion() ).toUtf8() );
+
+  if ( !sCapturing )
     return;
 
   // the map is drawn with the View usage, so its requests are not affected
@@ -177,22 +187,47 @@ bool OfflineMapDownloader::isTileLayer( QgsMapLayer *layer )
   return tileSource( layer ).type != TileType::Unsupported;
 }
 
-bool OfflineMapDownloader::isForbiddenUrl( const QString &url )
+QString OfflineMapDownloader::providerHost( QgsMapLayer *layer )
 {
-  // https://operations.osmfoundation.org/policies/tiles/
-  const QString host = QUrl( url ).host().toLower();
-  return host == QLatin1String( "tile.openstreetmap.org" ) || host.endsWith( QLatin1String( ".tile.openstreetmap.org" ) );
+  return OfflineMapPolicy::host( tileSource( layer ).url );
 }
 
-bool OfflineMapDownloader::isDownloadForbidden( QgsMapLayer *layer )
+bool OfflineMapDownloader::needsApproval( QgsMapLayer *layer )
 {
-  return isForbiddenUrl( tileSource( layer ).url );
+  return isTileLayer( layer ) && OfflineMapPolicy::rule( providerHost( layer ) ).permission == OfflineMapPolicy::Permission::NeedsApproval;
+}
+
+bool OfflineMapDownloader::isApproved( QgsMapLayer *layer )
+{
+  return OfflineMapPolicy::isApproved( providerHost( layer ) );
+}
+
+void OfflineMapDownloader::setApproved( QgsMapLayer *layer, bool approved )
+{
+  const QString host = providerHost( layer );
+  OfflineMapPolicy::setApproved( host, approved );
+  CoreUtils::log( QStringLiteral( "Offline maps" ), QStringLiteral( "User %1 permission to save maps from %2" ).arg( approved ? QStringLiteral( "confirmed" ) : QStringLiteral( "withdrew" ), host ) );
+}
+
+bool OfflineMapDownloader::checkPermissions( const QList<QNetworkRequest> &requests, const QString &layerHost )
+{
+  QSet<QString> hosts;
+  for ( const QNetworkRequest &request : requests )
+    hosts.insert( request.url().host().toLower() );
+
+  for ( const QString &host : std::as_const( hosts ) )
+  {
+    OfflineMapPolicy::approveTileHost( layerHost, host );
+    if ( !OfflineMapPolicy::isOfflineUseAllowed( host ) )
+      return false;
+  }
+  return true;
 }
 
 QString OfflineMapDownloader::unavailableReason( QgsMapLayer *layer )
 {
   const TileSource source = tileSource( layer );
-  if ( isForbiddenUrl( source.url ) )
+  if ( OfflineMapPolicy::rule( OfflineMapPolicy::host( source.url ) ).permission == OfflineMapPolicy::Permission::Forbidden )
     return tr( "The provider of this map does not allow downloading it for offline use." );
 
   if ( source.type != TileType::Unsupported || !qobject_cast<QgsRasterLayer *>( layer ) || !layer->isValid() )
@@ -303,7 +338,8 @@ QString OfflineMapDownloader::downloadProblem( QgsMapLayer *layer, double tileCo
   if ( tileCount <= 0 )
     return tr( "There is nothing to download in this area" );
 
-  if ( tileCount > MAX_TILES )
+  const OfflineMapPolicy::Rule rule = OfflineMapPolicy::rule( providerHost( layer ) );
+  if ( tileCount > rule.maxTiles )
     return tr( "The area is too large, zoom in or choose less detail" );
 
   const double size = estimatedSize( layer, tileCount );
@@ -311,7 +347,7 @@ QString OfflineMapDownloader::downloadProblem( QgsMapLayer *layer, double tileCo
     return tr( "There is not enough free space on your device. Free up some space, zoom in or choose less detail" );
 
   // a new download must not push out most of the maps stored before
-  if ( size > OfflineMapCache::sizeLimit() / 2.0 )
+  if ( size > OfflineMapCache::sizeLimit() / 2.0 || ( rule.maxBytes > 0 && size > rule.maxBytes ) )
     return tr( "The area is too large, zoom in or choose less detail" );
 
   return QString();
@@ -402,8 +438,14 @@ QList<QNetworkRequest> OfflineMapDownloader::createRequests( QgsMapLayer *layer,
 void OfflineMapDownloader::downloadArea( QgsMapLayer *layer, InputMapSettings *mapSettings, int maxZoom )
 {
   // the thread can be still finishing after the previous download was cancelled
-  if ( mRunning || mPrepareThread || !isTileLayer( layer ) || isDownloadForbidden( layer ) )
+  if ( mRunning || mPrepareThread || !isTileLayer( layer ) )
     return;
+
+  if ( !OfflineMapPolicy::isOfflineUseAllowed( providerHost( layer ) ) )
+  {
+    emit failed( tr( "You need a permission from the provider of this map to download it" ) );
+    return;
+  }
 
   const QString problem = downloadProblem( layer, tileCount( layer, mapSettings, maxZoom ) );
   if ( !problem.isEmpty() )
@@ -489,7 +531,8 @@ void OfflineMapDownloader::downloadWmts( QgsMapLayer *layer, const QgsRectangle 
   provider.reset();
 
   const QString layerId = layer->id();
-  connect( mPrepareThread, &QThread::finished, this, [this, feedback, hasStoredTiles, layerId]
+  const QString layerHost = providerHost( layer );
+  connect( mPrepareThread, &QThread::finished, this, [this, feedback, hasStoredTiles, layerId, layerHost]
   {
     sCapturing = false;
     mPrepareThread->deleteLater();
@@ -507,7 +550,9 @@ void OfflineMapDownloader::downloadWmts( QgsMapLayer *layer, const QgsRectangle 
       return;
 
     setRunning( false );
-    if ( !requests.isEmpty() )
+    if ( !checkPermissions( requests, layerHost ) )
+      emit failed( tr( "The provider of this map does not allow downloading it for offline use." ) );
+    else if ( !requests.isEmpty() )
       download( requests, layerId );
     else if ( *hasStoredTiles )
       emit finished( 0 );
@@ -527,6 +572,14 @@ void OfflineMapDownloader::download( const QList<QNetworkRequest> &requests, con
     emit failed( tr( "Maps can't be downloaded while you are offline or using saved maps only" ) );
     return;
   }
+
+  if ( !checkPermissions( requests, QString() ) )
+  {
+    emit failed( tr( "You need a permission from the provider of this map to download it" ) );
+    return;
+  }
+
+  mRule = OfflineMapPolicy::rule( requests.first().url().host().toLower() );
 
   CoreUtils::log( QStringLiteral( "Offline maps" ), QStringLiteral( "Downloading %1 tiles" ).arg( requests.count() ) );
 
@@ -584,13 +637,15 @@ void OfflineMapDownloader::processQueue()
     checkFinished();
   }
 
-  if ( storedCount == STORED_TILES_IN_BATCH || mQueue.isEmpty() || mReplies.count() >= PARALLEL_REQUESTS )
+  if ( storedCount == STORED_TILES_IN_BATCH || mQueue.isEmpty() || mReplies.count() >= mRule.parallelRequests )
     return;
 
   if ( !checkSpace() )
     return;
 
-  QNetworkReply *reply = QgsNetworkAccessManager::instance()->get( mQueue.takeFirst() );
+  QNetworkRequest request = mQueue.takeFirst();
+  request.setAttribute( DOWNLOADER_REQUEST, true );
+  QNetworkReply *reply = QgsNetworkAccessManager::instance()->get( request );
   mReplies.insert( reply );
   connect( reply, &QNetworkReply::finished, this, [this, reply] { onReplyFinished( reply ); } );
 }
@@ -667,7 +722,14 @@ void OfflineMapDownloader::onReplyFinished( QNetworkReply *reply )
 bool OfflineMapDownloader::checkSpace()
 {
   const double available = static_cast<double>( OfflineMapCache::availableSpace() );
-  const double expected = expectedSize();
+  const double expected = mReceivedTiles >= MIN_TILES_TO_STOP ? expectedSize() : mReceivedBytes;
+
+  if ( mRule.maxBytes > 0 && mReceivedBytes >= mRule.maxBytes )
+  {
+    stop();
+    emit failed( tr( "Map download stopped, it reached the size the provider allows for one download. Download the rest as smaller areas" ) );
+    return false;
+  }
 
   if ( available < MIN_FREE_SPACE || expected - mReceivedBytes > available )
   {

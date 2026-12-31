@@ -30,6 +30,7 @@
 #include "qgssettingsregistrycore.h"
 
 #include "coreutils.h"
+#include "offlinemappolicy.h"
 
 static const QString SETTINGS_KEY = QStringLiteral( "inputApp/savedMapsOnly" );
 static constexpr qint64 MIN_CACHE_SIZE = 1024 * 1024; // zero would mean the default size
@@ -167,7 +168,8 @@ void OfflineMapCache::preprocessRequest( QNetworkRequest *request )
   if ( sLowSpace )
     request->setAttribute( QNetworkRequest::CacheSaveControlAttribute, false );
 
-  if ( sStoredDataOnly )
+  // expired maps are used only if the provider or the user allows it, otherwise QGIS uses its cache as usual
+  if ( sStoredDataOnly && OfflineMapPolicy::isOfflineUseAllowed( request->url().host().toLower() ) )
     useStoredDataOnly( request, QgsNetworkAccessManager::instance()->cache() );
 }
 
