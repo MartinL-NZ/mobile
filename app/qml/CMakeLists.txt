@@ -174,6 +174,7 @@ set(MM_QML
     map/components/MMMapButton.qml
     map/components/MMMapLabel.qml
     map/components/MMMapPicker.qml
+    map/components/MMMapAttribution.qml
     map/components/MMMapScaleBar.qml
     map/components/MMPositionMarker.qml
     project/MMProjectIssuesPage.qml

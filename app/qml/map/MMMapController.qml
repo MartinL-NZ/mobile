@@ -513,6 +513,34 @@ Item {
     sourceComponent: measurementToolsComponent
   }
 
+  MMMapAttribution {
+    id: mapAttribution
+
+    anchors {
+      left: parent.left
+      bottom: parent.bottom
+      leftMargin: __style.safeAreaLeft
+      bottomMargin: root.mapExtentOffset // stay visible above panels
+    }
+
+    maximumWidth: parent.width - __style.safeAreaLeft - __style.safeAreaRight
+
+    property int revision: 0 // increased when the user changes a text
+
+    text: {
+      revision
+      mapCanvas.mapSettings.layers // update when visible layers change
+      return __mapAttribution.mapText( mapCanvas.mapSettings )
+    }
+
+    Connections {
+      target: __mapAttribution
+      function onChanged() {
+        mapAttribution.revision++
+      }
+    }
+  }
+
   // map available content within safe area
   Item {
     anchors {
@@ -520,7 +548,7 @@ Item {
       leftMargin: __style.safeAreaLeft + __style.mapButtonsMargin
       topMargin: __style.safeAreaTop + __style.margin10
       rightMargin: __style.safeAreaRight + __style.mapButtonsMargin
-      bottomMargin: __style.mapButtonsMargin
+      bottomMargin: __style.mapButtonsMargin + ( mapAttribution.visible ? mapAttribution.height : 0 )
     }
 
     Item {

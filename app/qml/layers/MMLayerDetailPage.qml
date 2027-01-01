@@ -249,13 +249,35 @@ Page {
 
           MMComponents.MMListSpacer { height: __style.spacing20 }
 
+          // online maps we do not know and without attribution in the project
+          MMTextInput {
+            id: userAttribution
+
+            width: parent.width
+            visible: __mapAttribution.needsUserText( layerDetailData.mapLayer )
+
+            title: qsTr( "Attribution" )
+            placeholderText: qsTr( "For example © Map provider" )
+            infoMsg: qsTr( "Credit required by the map provider, it will be shown on the map. To set it for everyone, add it in QGIS to rights in the layer metadata." )
+            text: __mapAttribution.userText( layerDetailData.mapLayer )
+
+            Connections {
+              target: userAttribution.textField
+              function onTextEdited() {
+                __mapAttribution.setUserText( layerDetailData.mapLayer, userAttribution.text )
+              }
+            }
+          }
+
           Column {
             id: layerAttribution
 
             width: parent.width
             height: 1.5 * __style.row63 + attributionTitle.height + 2 * layerAttribution.border
 
-            visible: __inputUtils.layerAttribution( layerDetailData.mapLayer ) !== ""
+            property string text: __mapAttribution.layerText( layerDetailData.mapLayer )
+
+            visible: text !== "" && !userAttribution.visible
 
             property real border: __style.margin12
 
@@ -302,7 +324,13 @@ Page {
                     font: __style.p5
                     color: __style.nightColor
                     wrapMode: Text.WordWrap
-                    text: __inputUtils.layerAttribution(layerDetailData.mapLayer)
+                    text: layerAttribution.text
+                    textFormat: Text.StyledText
+                    linkColor: __style.forestColor
+
+                    onLinkActivated: function ( link ) {
+                      Qt.openUrlExternally( link )
+                    }
                   }
 
                   ScrollBar.vertical: ScrollBar {}

@@ -24,6 +24,7 @@
 #include "testformeditors.h"
 #include "testmodels.h"
 #include "testcoreutils.h"
+#include "testmapattribution.h"
 #include "testofflinemapcache.h"
 #include "testofflinemapdownloader.h"
 #include "testimageutils.h"
@@ -161,6 +162,11 @@ int InputTests::runTest() const
   {
     TestCoreUtils coreUtilsTest;
     nFailed = QTest::qExec( &coreUtilsTest, mTestArgs );
+  }
+  else if ( mTestRequested == "--testMapAttribution" )
+  {
+    TestMapAttribution mapAttributionTest;
+    nFailed = QTest::qExec( &mapAttributionTest, mTestArgs );
   }
   else if ( mTestRequested == "--testOfflineMapCache" )
   {

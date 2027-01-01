@@ -74,6 +74,7 @@
 #include "notificationmodel.h"
 #include "offlinemapcache.h"
 #include "offlinemapdownloader.h"
+#include "mapattribution.h"
 
 #include "rememberattributescontroller.h"
 #include "attributecontroller.h"
@@ -596,6 +597,7 @@ int main( int argc, char *argv[] )
     pk->refreshPositionTransformer( project->transformContext() );
   } );
 
+  MapAttribution mapAttribution;
   OfflineMapDownloader offlineMapDownloader;
   QObject::connect( &offlineMapDownloader, &OfflineMapDownloader::finished, &lambdaContext, [&notificationModel, &offlineMapCache]( int failedCount )
   {
@@ -901,6 +903,7 @@ int main( int argc, char *argv[] )
   engine.rootContext()->setContextProperty( "__version", version );
   engine.rootContext()->setContextProperty( "__offlineMapCache", &offlineMapCache );
   engine.rootContext()->setContextProperty( "__offlineMapDownloader", &offlineMapDownloader );
+  engine.rootContext()->setContextProperty( "__mapAttribution", &mapAttribution );
 
 
   // Set simulated position for desktop builds

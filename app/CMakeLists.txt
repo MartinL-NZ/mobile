@@ -76,6 +76,7 @@ set(MM_SRCS
     layersmodel.cpp
     recordinglayersproxymodel.cpp
     main.cpp
+    mapattribution.cpp
     mapthemesmodel.cpp
     multieditmanager.cpp
     notificationmodel.cpp
@@ -176,6 +177,7 @@ set(MM_HDRS
     layerfeaturesmodel.h
     layersmodel.h
     recordinglayersproxymodel.h
+    mapattribution.h
     mapthemesmodel.h
     multieditmanager.h
     notificationmodel.h
@@ -242,6 +244,7 @@ if (ENABLE_TESTS)
       test/testattributecontroller.cpp
       test/testattributepreviewcontroller.cpp
       test/testcoreutils.cpp
+      test/testmapattribution.cpp
       test/testofflinemapcache.cpp
       test/testofflinemapdownloader.cpp
       test/testformeditors.cpp
@@ -273,6 +276,7 @@ if (ENABLE_TESTS)
       test/testattributecontroller.h
       test/testattributepreviewcontroller.h
       test/testcoreutils.h
+      test/testmapattribution.h
       test/testofflinemapcache.h
       test/testofflinemapdownloader.h
       test/testformeditors.h
